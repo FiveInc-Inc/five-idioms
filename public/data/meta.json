@@ -1,0 +1,114 @@
+{
+  "project": "五分典 FiveIdioms",
+  "domain": "https://five-idioms.fiveinc.studio",
+  "version": "1.0.0",
+  "sourceRelease": "2020_20260929",
+  "totalMainEntries": 1664,
+  "totalAliasEntries": 3825,
+  "totalAllEntries": 5489,
+  "aliasesFile": "data/aliases.json",
+  "aliasesSizeKb": 504.6,
+  "levels": [
+    {
+      "level": 1,
+      "label": "會考核心基礎",
+      "stage": "jh",
+      "count": 277,
+      "clozeCount": 277,
+      "discCount": 204,
+      "xingYinCount": 91,
+      "sizeKb": 916.4,
+      "file": "data/level-1.json"
+    },
+    {
+      "level": 2,
+      "label": "會考高頻進階",
+      "stage": "jh",
+      "count": 277,
+      "clozeCount": 277,
+      "discCount": 89,
+      "xingYinCount": 36,
+      "sizeKb": 782.6,
+      "file": "data/level-2.json"
+    },
+    {
+      "level": 3,
+      "label": "學測核心必考",
+      "stage": "sh-core",
+      "count": 277,
+      "clozeCount": 277,
+      "discCount": 46,
+      "xingYinCount": 61,
+      "sizeKb": 753.2,
+      "file": "data/level-3.json"
+    },
+    {
+      "level": 4,
+      "label": "學測進階辨析",
+      "stage": "sh-core",
+      "count": 277,
+      "clozeCount": 277,
+      "discCount": 13,
+      "xingYinCount": 14,
+      "sizeKb": 697.1,
+      "file": "data/level-4.json"
+    },
+    {
+      "level": 5,
+      "label": "文言典故延伸",
+      "stage": "sh-adv",
+      "count": 277,
+      "clozeCount": 277,
+      "discCount": 1,
+      "xingYinCount": 5,
+      "sizeKb": 666.4,
+      "file": "data/level-5.json"
+    },
+    {
+      "level": 6,
+      "label": "深廣寫作精進",
+      "stage": "sh-adv",
+      "count": 279,
+      "clozeCount": 277,
+      "discCount": 0,
+      "xingYinCount": 1,
+      "sizeKb": 629.6,
+      "file": "data/level-6.json"
+    }
+  ],
+  "stages": [
+    {
+      "id": "jh",
+      "label": "國中會考核心",
+      "levels": [
+        1,
+        2
+      ]
+    },
+    {
+      "id": "sh-core",
+      "label": "學測核心範圍",
+      "levels": [
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    {
+      "id": "sh-adv",
+      "label": "高中進階辨析",
+      "levels": [
+        3,
+        4,
+        5,
+        6
+      ]
+    }
+  ],
+  "attribution": {
+    "moeIdioms": "中華民國教育部（Ministry of Education, R.O.C.）。《成語典》（版本編號：2020_20260929）網址：http://dict.idioms.moe.edu.tw/",
+    "license": "創用CC－姓名標示－禁止改作 臺灣3.0版授權條款（CC BY-ND 3.0 TW）：https://creativecommons.org/licenses/by-nd/3.0/tw/legalcode",
+    "gradingNote": "L1–L6 建議分級係綜合教育部《國語辭典簡編本》（2014_20260929）與《國語小字典》（2019_20260929）收錄交集及《成語典》例句、辨識密度計算，非大考中心或會考官方命題範圍。"
+  }
+}

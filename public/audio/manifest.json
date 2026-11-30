@@ -1,0 +1,8 @@
+{
+  "baseUrl": "",
+  "available": {
+    "hsiaochen": [],
+    "yunjhe": []
+  },
+  "note": "尚未上傳預錄神經語音至 R2 時維持空陣列，前端將自動無縫退回瀏覽器 zh-TW Web Speech API。"
+}

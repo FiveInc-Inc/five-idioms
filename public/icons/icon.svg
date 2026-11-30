@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="五分典 FiveIdioms">
+  <rect width="128" height="128" rx="28" fill="#9E2A2B"/>
+  <rect x="12" y="12" width="104" height="104" rx="20" fill="none" stroke="#F9F7F2" stroke-width="4" stroke-opacity="0.9"/>
+  <text x="64" y="84" text-anchor="middle" fill="#F9F7F2" font-family="'Noto Serif TC', 'Noto Sans TC', 'PingFang TC', serif" font-size="66" font-weight="800">典</text>
+  <circle cx="98" cy="30" r="6" fill="#F3D9B1"/>
+</svg>

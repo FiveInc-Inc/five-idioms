@@ -1,0 +1,19 @@
+{
+  "name": "五分典 FiveIdioms｜會考／學測易混成語辨析",
+  "short_name": "五分典",
+  "description": "每天 5 分鐘，看懂語境、辨清會考／學測易混成語。完整依據中華民國教育部《成語典》公眾授權資料庫。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F9F7F2",
+  "theme_color": "#9E2A2B",
+  "lang": "zh-Hant-TW",
+  "icons": [
+    {
+      "src": "icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
