@@ -22,6 +22,7 @@ import json
 import os
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
@@ -120,14 +121,15 @@ async def synthesize_one(
     voice_name: str,
     out_path: Path,
     sem: asyncio.Semaphore,
-    retries: int = 4,
-) -> str:
+    retries: int = 6,
+) -> tuple[str, str]:
     if out_path.exists() and out_path.stat().st_size > 256:
-        return "skipped"
+        return "skipped", ""
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = out_path.with_suffix(".mp3.part")
     spoken_text = apply_pronunciation_fixes(text)
+    last_err = ""
 
     for attempt in range(retries):
         try:
@@ -142,18 +144,34 @@ async def synthesize_one(
 
             if tmp_path.exists() and tmp_path.stat().st_size > 256:
                 tmp_path.replace(out_path)
-                return "created"
+                return "created", ""
             raise RuntimeError("empty audio output")
-        except Exception:
+        except urllib.error.HTTPError as exc:
+            last_err = f"HTTP {exc.code} {exc.reason}"
+            if tmp_path.exists():
+                try:
+                    tmp_path.unlink()
+                except OSError:
+                    pass
+            # 認證錯誤無需重試
+            if exc.code in (401, 403):
+                return "failed", last_err
+            retry_after = exc.headers.get("Retry-After") if exc.headers else None
+            delay = float(retry_after) if (retry_after and retry_after.isdigit()) else min(20.0, 1.5 * (2**attempt))
+            if attempt + 1 >= retries:
+                return "failed", last_err
+            await asyncio.sleep(delay)
+        except Exception as exc:
+            last_err = f"{type(exc).__name__}: {exc}"
             if tmp_path.exists():
                 try:
                     tmp_path.unlink()
                 except OSError:
                     pass
             if attempt + 1 >= retries:
-                return "failed"
-            await asyncio.sleep(1.2 * (2**attempt))
-    return "failed"
+                return "failed", last_err
+            await asyncio.sleep(min(20.0, 1.2 * (2**attempt)))
+    return "failed", last_err
 
 
 async def run_batch(args: argparse.Namespace) -> None:
@@ -186,6 +204,7 @@ async def run_batch(args: argparse.Namespace) -> None:
         except Exception:
             pass
 
+    total_failed = 0
     for voice_key in args.voices:
         voice_name = VOICES[voice_key]
         avail_levels = set(manifest["available"].get(voice_key, []))
@@ -205,6 +224,7 @@ async def run_batch(args: argparse.Namespace) -> None:
 
             print(f"[{args.provider} | {voice_key} / {voice_name}] Level {lvl}: {len(jobs)} 檔...", flush=True)
             created = skipped = failed = 0
+            sample_errors: list[str] = []
             for start in range(0, len(jobs), 100):
                 batch = jobs[start : start + 100]
                 results = await asyncio.gather(
@@ -213,12 +233,21 @@ async def run_batch(args: argparse.Namespace) -> None:
                         for txt, path in batch
                     )
                 )
-                created += results.count("created")
-                skipped += results.count("skipped")
-                failed += results.count("failed")
+                for status, err in results:
+                    if status == "created":
+                        created += 1
+                    elif status == "skipped":
+                        skipped += 1
+                    else:
+                        failed += 1
+                        if err and len(sample_errors) < 5:
+                            sample_errors.append(err)
 
             elapsed = time.time() - t0
             print(f"  完成：新建 {created} / 略過 {skipped} / 失敗 {failed}（耗時 {elapsed:.1f}s）", flush=True)
+            if sample_errors:
+                print(f"  範例錯誤：{sample_errors}", file=sys.stderr, flush=True)
+            total_failed += failed
             if failed == 0 and args.limit == 0:
                 avail_levels.add(lvl)
 
@@ -227,6 +256,8 @@ async def run_batch(args: argparse.Namespace) -> None:
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     print(f"已更新 manifest：{manifest_path}")
+    if total_failed > 0:
+        raise SystemExit(f"語音合成共有 {total_failed} 筆失敗，請檢查 Azure 金鑰／區域或配額後重試。")
 
 
 def main() -> None:

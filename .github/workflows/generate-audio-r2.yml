@@ -1,0 +1,99 @@
+name: Generate Azure Neural Audio & Upload to R2
+
+on:
+  workflow_dispatch:
+    inputs:
+      voices:
+        description: "要合成的台灣中文聲線（hsiaochen=女聲 / yunjhe=男聲 / both=雙聲線）"
+        required: true
+        type: choice
+        default: "hsiaochen"
+        options:
+          - hsiaochen
+          - yunjhe
+          - both
+      levels:
+        description: "要合成的級別（以空白分隔，例如 '1' 或 '1 2 3 4 5 6'）"
+        required: true
+        default: "1"
+      concurrency:
+        description: "Azure Speech 並行數（F0 免費層建議 4 以避免 429）"
+        required: false
+        default: "4"
+
+jobs:
+  generate-and-upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate required secrets
+        env:
+          AZURE_SPEECH_KEY: ${{ secrets.AZURE_SPEECH_KEY }}
+          AZURE_SPEECH_REGION: ${{ secrets.AZURE_SPEECH_REGION }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "$AZURE_SPEECH_KEY" ] || [ -z "$AZURE_SPEECH_REGION" ]; then
+            echo "::error::Missing AZURE_SPEECH_KEY or AZURE_SPEECH_REGION in GitHub Secrets."
+            exit 1
+          fi
+          if [ -z "$CLOUDFLARE_ACCOUNT_ID" ] || [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN in GitHub Secrets."
+            exit 1
+          fi
+
+      - name: Synthesize Taiwanese Mandarin MP3 via Azure AI Speech
+        env:
+          AZURE_SPEECH_KEY: ${{ secrets.AZURE_SPEECH_KEY }}
+          AZURE_SPEECH_REGION: ${{ secrets.AZURE_SPEECH_REGION }}
+          VOICES_IN: ${{ inputs.voices }}
+          LEVELS_IN: ${{ inputs.levels }}
+          CONCURRENCY_IN: ${{ inputs.concurrency }}
+        run: |
+          if [ "$VOICES_IN" = "both" ]; then
+            VOICE_ARGS="hsiaochen yunjhe"
+          else
+            VOICE_ARGS="$VOICES_IN"
+          fi
+          # shellcheck disable=SC2086
+          python3 scripts/generate_audio.py \
+            --provider azure \
+            --voices $VOICE_ARGS \
+            --levels $LEVELS_IN \
+            --out-dir /tmp/fiveidioms_audio \
+            --concurrency "$CONCURRENCY_IN"
+
+      - name: Upload MP3s & merged manifest.json to R2 (five-idioms-audio)
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          python3 scripts/upload_r2_api.py \
+            --audio-dir /tmp/fiveidioms_audio \
+            --bucket five-idioms-audio \
+            --workers 16
+
+      - name: Verify live audio endpoints on five-idioms.fiveinc.studio
+        env:
+          VOICES_IN: ${{ inputs.voices }}
+          LEVELS_IN: ${{ inputs.levels }}
+        run: |
+          FIRST_VOICE=$( [ "$VOICES_IN" = "yunjhe" ] && echo "yunjhe" || echo "hsiaochen" )
+          FIRST_LVL=$(echo "$LEVELS_IN" | awk '{print $1}')
+          SAMPLE_URL="https://five-idioms.fiveinc.studio/audio/${FIRST_VOICE}/L${FIRST_LVL}-0001.mp3"
+          echo "Checking manifest.json:"
+          curl -fsS "https://five-idioms.fiveinc.studio/audio/manifest.json"
+          echo ""
+          echo "Checking sample MP3 (HTTP 200 & HTTP 206 Range): $SAMPLE_URL"
+          curl -fsS -o /dev/null -w "GET full -> HTTP %{http_code} (%{size_download} bytes)\n" "$SAMPLE_URL"
+          curl -fsS -H "Range: bytes=0-1" -o /dev/null -w "GET Range 0-1 -> HTTP %{http_code} (%{size_download} bytes)\n" "$SAMPLE_URL"
