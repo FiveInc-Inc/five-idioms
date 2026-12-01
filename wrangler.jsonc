@@ -15,8 +15,7 @@
     {
       "binding": "DB",
       "database_name": "five-idioms-d1",
-      // 首次部署前請執行 `npx wrangler d1 create five-idioms-d1` 並填入新建的 database_id
-      "database_id": "REPLACE_WITH_FIVE_IDIOMS_D1_ID",
+      "database_id": "74215bbe-bb13-4fa3-bcac-6e86fc9aed05",
       "migrations_dir": "migrations"
     }
   ],
