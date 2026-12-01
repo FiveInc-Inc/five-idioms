@@ -244,15 +244,34 @@ async def run_batch(args: argparse.Namespace) -> None:
             )
             created = skipped = failed = 0
             sample_errors: list[str] = []
+            retry_jobs: list[tuple[str, Path]] = []
             for start in range(0, len(jobs), 100):
                 batch = jobs[start : start + 100]
                 results = await asyncio.gather(
                     *(
-                        synthesize_one(args.provider, edge_tts, azure_cfg, txt, voice_name, path, sem)
+                        synthesize_one(args.provider, edge_tts, azure_cfg, txt, voice_name, path, sem, retries=8)
                         for txt, path in batch
                     )
                 )
-                for status, err in results:
+                for (txt, path), (status, err) in zip(batch, results):
+                    if status == "created":
+                        created += 1
+                    elif status == "skipped":
+                        skipped += 1
+                    else:
+                        retry_jobs.append((txt, path))
+                        if err and len(sample_errors) < 5:
+                            sample_errors.append(err)
+
+            if retry_jobs:
+                print(f"  偵測到 {len(retry_jobs)} 檔短暫限流，冷卻 15 秒後補跑...", flush=True)
+                await asyncio.sleep(15)
+                sample_errors = []
+                single_sem = asyncio.Semaphore(1)
+                for txt, path in retry_jobs:
+                    status, err = await synthesize_one(
+                        args.provider, edge_tts, azure_cfg, txt, voice_name, path, single_sem, retries=8
+                    )
                     if status == "created":
                         created += 1
                     elif status == "skipped":
