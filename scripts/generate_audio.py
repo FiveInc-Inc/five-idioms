@@ -204,6 +204,13 @@ async def run_batch(args: argparse.Namespace) -> None:
         except Exception:
             pass
 
+    skip_keys: set[str] = set()
+    if getattr(args, "skip_keys_file", ""):
+        p = Path(args.skip_keys_file)
+        if p.exists():
+            skip_keys = {ln.strip() for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip()}
+            print(f"已載入既有 R2 鍵值清單：{len(skip_keys)} 筆（將自動跳過不重複合成）", flush=True)
+
     total_failed = 0
     for voice_key in args.voices:
         voice_name = VOICES[voice_key]
@@ -215,14 +222,26 @@ async def run_batch(args: argparse.Namespace) -> None:
                 items = items[: args.limit]
 
             jobs: list[tuple[str, Path]] = []
+            skipped_remote = 0
             for item in items:
-                jobs.append((item["w"], out_dir / voice_key / f"{item['id']}.mp3"))
+                rel_w = f"{voice_key}/{item['id']}.mp3"
+                if rel_w in skip_keys:
+                    skipped_remote += 1
+                else:
+                    jobs.append((item["w"], out_dir / rel_w))
                 ex_idx = item.get("exIdx", -1)
                 exs = item.get("exs", [])
                 if ex_idx >= 0 and ex_idx < len(exs):
-                    jobs.append((exs[ex_idx], out_dir / voice_key / f"{item['id']}_ex.mp3"))
+                    rel_ex = f"{voice_key}/{item['id']}_ex.mp3"
+                    if rel_ex in skip_keys:
+                        skipped_remote += 1
+                    else:
+                        jobs.append((exs[ex_idx], out_dir / rel_ex))
 
-            print(f"[{args.provider} | {voice_key} / {voice_name}] Level {lvl}: {len(jobs)} 檔...", flush=True)
+            print(
+                f"[{args.provider} | {voice_key} / {voice_name}] Level {lvl}: 需合成 {len(jobs)} 檔（已存在 R2 略過 {skipped_remote} 檔）...",
+                flush=True,
+            )
             created = skipped = failed = 0
             sample_errors: list[str] = []
             for start in range(0, len(jobs), 100):
@@ -244,7 +263,10 @@ async def run_batch(args: argparse.Namespace) -> None:
                             sample_errors.append(err)
 
             elapsed = time.time() - t0
-            print(f"  完成：新建 {created} / 略過 {skipped} / 失敗 {failed}（耗時 {elapsed:.1f}s）", flush=True)
+            print(
+                f"  完成：新建 {created} / 本機略過 {skipped} / R2略過 {skipped_remote} / 失敗 {failed}（耗時 {elapsed:.1f}s）",
+                flush=True,
+            )
             if sample_errors:
                 print(f"  範例錯誤：{sample_errors}", file=sys.stderr, flush=True)
             total_failed += failed
@@ -271,6 +293,7 @@ def main() -> None:
     parser.add_argument("--base-url", default="")
     parser.add_argument("--concurrency", type=int, default=8)
     parser.add_argument("--limit", type=int, default=0, help="僅測試前 N 條（0 代表全部）")
+    parser.add_argument("--skip-keys-file", default="", help="R2 既有檔案清單路徑（略過已存在者）")
     args = parser.parse_args()
     asyncio.run(run_batch(args))
 

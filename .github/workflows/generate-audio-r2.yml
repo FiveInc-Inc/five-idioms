@@ -52,6 +52,16 @@ jobs:
             exit 1
           fi
 
+      - name: Fetch existing R2 keys for resume/dedup
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          python3 scripts/upload_r2_api.py \
+            --bucket five-idioms-audio \
+            --list-only \
+            --out-keys /tmp/r2_existing_keys.txt
+
       - name: Synthesize Taiwanese Mandarin MP3 via Azure AI Speech
         env:
           AZURE_SPEECH_KEY: ${{ secrets.AZURE_SPEECH_KEY }}
@@ -71,6 +81,7 @@ jobs:
             --voices $VOICE_ARGS \
             --levels $LEVELS_IN \
             --out-dir /tmp/fiveidioms_audio \
+            --skip-keys-file /tmp/r2_existing_keys.txt \
             --concurrency "$CONCURRENCY_IN"
 
       - name: Upload MP3s & merged manifest.json to R2 (five-idioms-audio)
@@ -81,7 +92,8 @@ jobs:
           python3 scripts/upload_r2_api.py \
             --audio-dir /tmp/fiveidioms_audio \
             --bucket five-idioms-audio \
-            --workers 16
+            --workers 6 \
+            --max-rps 3.5
 
       - name: Verify live audio endpoints on five-idioms.fiveinc.studio
         env:
