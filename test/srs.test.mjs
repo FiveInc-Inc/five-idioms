@@ -43,17 +43,46 @@ test("buildSessionQueue 依優先序與專區過濾排程", () => {
     "L1-0002": reviewCard(undefined, 1, now - 20 * 60 * 1000), // 錯題到期
   };
 
-  const qAll = buildSessionQueue(items, progress, { now, requireCloze: true });
+  const qAll = buildSessionQueue(items, progress, { now, requireCloze: true, randomize: false });
   assert.deepEqual(qAll.map((x) => x.id), ["L1-0002", "L1-0001"]);
 
-  const qDisc = buildSessionQueue(items, progress, { now, onlyDisc: true });
+  const qDisc = buildSessionQueue(items, progress, { now, onlyDisc: true, randomize: false });
   assert.deepEqual(qDisc.map((x) => x.id), ["L1-0001"]);
 
-  const qXy = buildSessionQueue(items, progress, { now, onlyXingYin: true });
+  const qXy = buildSessionQueue(items, progress, { now, onlyXingYin: true, randomize: false });
   assert.deepEqual(qXy.map((x) => x.id), ["L1-0002"]);
 
   const stats = computeStats(items, progress, now);
   assert.equal(stats.mistakes, 1);
   assert.equal(stats.due, 1);
   assert.equal(stats.unseen, 2);
+});
+
+test("buildSessionQueue 預設隨機：不再依詞庫順序出題，但仍遵守優先層級與配額", () => {
+  const now = 1_700_000_000_000;
+  const items = Array.from({ length: 30 }, (_, i) => ({
+    id: `L1-${String(i + 1).padStart(4, "0")}`,
+    flags: { hasCloze: true, hasDisc: false, hasXingYin: false },
+  }));
+  const ids = items.map((x) => x.id);
+
+  const orders = new Set();
+  for (let i = 0; i < 20; i++) {
+    const q = buildSessionQueue(items, {}, { now, sessionSize: 10 });
+    assert.equal(q.length, 10);
+    assert.equal(new Set(q.map((x) => x.id)).size, 10);
+    orders.add(q.map((x) => x.id).join());
+  }
+  assert.ok(orders.size > 1, "多次出題的順序應不同");
+  assert.notDeepEqual(
+    buildSessionQueue(items, {}, { now, sessionSize: 10, rng: () => 0 }).map((x) => x.id),
+    ids.slice(0, 10)
+  );
+
+  // 錯題到期仍然優先入選（即使最終順序被打亂）
+  const progress = { "L1-0030": reviewCard(undefined, 1, now - 20 * 60 * 1000) };
+  for (let i = 0; i < 20; i++) {
+    const q = buildSessionQueue(items, progress, { now, sessionSize: 3, dailyNewLimit: 10 });
+    assert.ok(q.some((x) => x.id === "L1-0030"));
+  }
 });

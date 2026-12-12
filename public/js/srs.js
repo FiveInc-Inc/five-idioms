@@ -104,9 +104,21 @@ export function isDue(card, now = Date.now()) {
   return card.dueAt <= now;
 }
 
+/** 洗牌（支援傳入確定性 rng 供單元測試用） */
+function shuffled(arr, rng) {
+  const out = arr.slice();
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
 /**
  * 依今日配額組出練習佇列：
  * 優先順序：1. 錯題到期 -> 2. 一般到期複習 -> 3. 新成語（上限 dailyNewLimit）
+ * 預設 randomize=true：各優先層級內隨機抽取，且最終出題順序也隨機打亂；
+ * 設為 false 時維持固定順序（依到期時間／詞庫順序），供測試或除錯使用。
  */
 export function buildSessionQueue(idioms, progressMap, options = {}) {
   const {
@@ -118,6 +130,8 @@ export function buildSessionQueue(idioms, progressMap, options = {}) {
     onlyDisc = false,
     onlyXingYin = false,
     requireCloze = false,
+    randomize = true,
+    rng = Math.random,
   } = options;
 
   let pool = idioms;
@@ -151,48 +165,64 @@ export function buildSessionQueue(idioms, progressMap, options = {}) {
     }
   }
 
-  mistakesDue.sort((a, b) => a.due - b.due);
-  mistakesOther.sort((a, b) => a.due - b.due);
-  dueCards.sort((a, b) => a.due - b.due);
-  fallbackItems.sort((a, b) => a.due - b.due);
+  let tierMistakesDue;
+  let tierMistakesOther;
+  let tierDue;
+  let tierNew;
+  let tierFallback;
+  if (randomize) {
+    tierMistakesDue = shuffled(mistakesDue, rng).map((x) => x.item);
+    tierMistakesOther = shuffled(mistakesOther, rng).map((x) => x.item);
+    tierDue = shuffled(dueCards, rng).map((x) => x.item);
+    tierNew = shuffled(newItems, rng);
+    tierFallback = shuffled(fallbackItems, rng).map((x) => x.item);
+  } else {
+    const byDue = (a, b) => a.due - b.due;
+    tierMistakesDue = mistakesDue.sort(byDue).map((x) => x.item);
+    tierMistakesOther = mistakesOther.sort(byDue).map((x) => x.item);
+    tierDue = dueCards.sort(byDue).map((x) => x.item);
+    tierNew = newItems;
+    tierFallback = fallbackItems.sort(byDue).map((x) => x.item);
+  }
+  const finalize = (list) => (randomize ? shuffled(list, rng) : list);
 
   if (onlyMistakes) {
-    return [...mistakesDue.map((x) => x.item), ...mistakesOther.map((x) => x.item)].slice(0, sessionSize);
+    return finalize([...tierMistakesDue, ...tierMistakesOther].slice(0, sessionSize));
   }
 
   if (onlyDue) {
-    return [...mistakesDue.map((x) => x.item), ...dueCards.map((x) => x.item)].slice(0, sessionSize);
+    return finalize([...tierMistakesDue, ...tierDue].slice(0, sessionSize));
   }
 
   const queue = [];
-  for (const x of mistakesDue) {
+  for (const item of tierMistakesDue) {
     if (queue.length >= sessionSize) break;
-    queue.push(x.item);
+    queue.push(item);
   }
-  for (const x of dueCards) {
+  for (const item of tierDue) {
     if (queue.length >= sessionSize) break;
-    queue.push(x.item);
+    queue.push(item);
   }
   let addedNew = 0;
-  for (const item of newItems) {
+  for (const item of tierNew) {
     if (queue.length >= sessionSize || addedNew >= dailyNewLimit) break;
     queue.push(item);
     addedNew += 1;
   }
-  for (const x of mistakesOther) {
-    if (queue.length >= sessionSize) break;
-    queue.push(x.item);
-  }
-  for (const item of newItems.slice(addedNew)) {
+  for (const item of tierMistakesOther) {
     if (queue.length >= sessionSize) break;
     queue.push(item);
   }
-  for (const x of fallbackItems) {
+  for (const item of tierNew.slice(addedNew)) {
     if (queue.length >= sessionSize) break;
-    queue.push(x.item);
+    queue.push(item);
+  }
+  for (const item of tierFallback) {
+    if (queue.length >= sessionSize) break;
+    queue.push(item);
   }
 
-  return queue;
+  return finalize(queue);
 }
 
 /** 計算指定詞庫的整體統計 */
