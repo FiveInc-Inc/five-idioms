@@ -1,4 +1,4 @@
-const CACHE_NAME = "fiveidioms-v8";
+const CACHE_NAME = "fiveidioms-v9";
 const AUDIO_CACHE_NAME = "fiveidioms-audio-v1";
 const APP_SHELL = [
   "./",
@@ -6,6 +6,7 @@ const APP_SHELL = [
   "./manifest.webmanifest",
   "./icons/icon.svg",
   "./styles/app.css",
+  "./fonts/cwtex-kai-core.woff2",
   "./js/app.js",
   "./js/audio-engine.js",
   "./js/browser-guard.js",

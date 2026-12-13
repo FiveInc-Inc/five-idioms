@@ -49,3 +49,11 @@
 
 - 網站預設使用使用者瀏覽器內建 `zh-TW` Web Speech API（於用戶端即時發聲，無音檔重製與散布）。
 - 若自建預錄神經語音部署於 Cloudflare R2（`scripts/generate_audio.py`），正式公開營運建議透過微軟官方 Azure AI Speech（`--provider azure`，支援免費額度 F0）取得合法商業／公開散布使用權。
+
+---
+
+## 4. 中文字型授權（cwTeX-Q 楷體）
+
+- **字型來源**：cwTeX-Q Fonts（`cwTeXQKai-Medium.ttf`，由吳聰敏、吳聰慧及社群維護，原始專案：https://github.com/l10n-tw/cwtex-q-fonts 與 https://github.com/l10n-tw/cwtex-q-fonts-TTFs）
+- **授權條款**：SIL Open Font License 1.1（OFL-1.1，允許開源與商業使用、子集化與自託管）
+- **子集化合規說明**：本專案依 OFL-1.1 保留字型名稱（Reserved Font Name）規範，將字型依站內字集壓縮為 `public/fonts/cwtex-kai-core.woff2` 與 `public/fonts/cwtex-kai-ext.woff2` 並更名為 `FiveIdiomsKaiSubset`，完整保留原作者版權聲明。
