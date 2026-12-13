@@ -13,6 +13,7 @@ test("applyTtsPronunciationFixes 正確導讀常見台灣審定破音字且不�
   assert.equal(applyTtsPronunciationFixes("虛與委蛇"), "虛與威儀");
   assert.equal(applyTtsPronunciationFixes("他射箭技術高超，百發百中！"), "他射箭技術高超，百發百仲！");
   assert.equal(applyTtsPronunciationFixes("雀屏中選、正中下懷"), "雀屏仲選、正仲下懷");
+  assert.equal(applyTtsPronunciationFixes("日薄西山、臨深履薄"), "日博西山、臨深履博");
   assert.equal(applyTtsPronunciationFixes("他就像隻鐵公雞，一毛不拔。"), "他就像隻鐵公雞，一毛不拔。");
 });
 
@@ -36,6 +37,7 @@ test("AudioEngine 支援台灣女聲／男聲設定、manifest 狀態與修正�
   engine.audioManifest = { baseUrl: "", available: { hsiaochen: [1, 2], yunjhe: [] } };
   assert.equal(engine.hasPrebuiltAudio(1), true);
   assert.equal(engine.getEngineLabel(1), "自然語音 MP3 (女聲)");
+  assert.equal(engine._audioUrl("hsiaochen/L1-0129.mp3", "L1-0129"), "audio/hsiaochen/L1-0129.mp3?v=2");
   assert.equal(engine._audioUrl("hsiaochen/L2-0135.mp3", "L2-0135"), "audio/hsiaochen/L2-0135.mp3?v=2");
   assert.equal(engine._audioUrl("hsiaochen/L1-0001.mp3", "L1-0001"), "audio/hsiaochen/L1-0001.mp3");
 
