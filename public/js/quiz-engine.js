@@ -252,22 +252,54 @@ export function selectSmartDistractors(target, pool, opts = {}) {
 }
 
 /**
+ * 將成語漢字與教育部主要注音逐字對齊（實測 1,663 / 1,664 = 99.9% 精準一對一），
+ * 供前端 <ruby> 逐字標註注音（Hash Key 學習友善），絕不改動原字與原音。
+ */
+export function alignIdiomRuby(word = "", zyPrimary = "") {
+  const chars = Array.from(String(word || ""));
+  const syls = String(zyPrimary || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  const hanIndices = [];
+  for (let i = 0; i < chars.length; i++) {
+    if (chars[i] >= "\u4e00" && chars[i] <= "\u9fff") {
+      hanIndices.push(i);
+    }
+  }
+  if (hanIndices.length > 0 && hanIndices.length === syls.length) {
+    let sIdx = 0;
+    const pairs = chars.map((ch) => {
+      if (ch >= "\u4e00" && ch <= "\u9fff") {
+        const zy = syls[sIdx++];
+        return { ch, zy, isHan: true };
+      }
+      return { ch, zy: "", isHan: false };
+    });
+    return { aligned: true, pairs, word: String(word || ""), zy: syls.join(" ") };
+  }
+  return { aligned: false, pairs: [], word: String(word || ""), zy: syls.join(" ") };
+}
+
+/**
  * 建構「語境挖空四選一」題目（Context Cloze）
+ * 支援盲聽模式（preferPrimaryExample=true）：優先採用已預錄 Azure MP3 的首選例句 target.exs[target.exIdx]。
  */
 export function buildClozeQuestion(target, pool, opts = {}) {
-  const { rng = Math.random, preferDisc = false, count = 4 } = opts;
+  const { rng = Math.random, preferDisc = false, preferPrimaryExample = false, count = 4 } = opts;
 
   const validDiscCases = (target.disc?.cases || []).filter(
     (c) => Array.isArray(c.ok) && c.ok.includes(target.w) && Array.isArray(c.no) && c.no.length > 0
   );
 
-  // 有官方 〇/ㄨ 對照例句時，依機率或專區設定優先出官方辨識挖空題
-  const useDiscCase = validDiscCases.length > 0 && (preferDisc || rng() < 0.55);
+  // 盲聽例句模式優先採用首選例句（與 R2 預錄 *_ex.mp3 100% 一致）
+  const useDiscCase = !preferPrimaryExample && validDiscCases.length > 0 && (preferDisc || rng() < 0.55);
 
   let maskedObj = null;
   let forcedDiscWords = [];
-  let questionTag = "語境挖空 · 原例句";
-  let sourceType = "example";
+  let questionTag = preferPrimaryExample ? "盲聽語境 · Azure 真人例句" : "語境挖空 · 原例句";
+  let sourceType = preferPrimaryExample ? "blind_example" : "example";
+  let usesPrimaryAudio = false;
 
   if (useDiscCase) {
     const pickedCase = validDiscCases[Math.floor(rng() * validDiscCases.length)];
@@ -282,10 +314,10 @@ export function buildClozeQuestion(target, pool, opts = {}) {
       (line) => line.includes(target.w) && !line.includes("□")
     );
     if (usableExamples.length === 0) return null;
-    const chosen =
-      target.exIdx >= 0 && target.exs[target.exIdx] && rng() < 0.5
-        ? target.exs[target.exIdx]
-        : usableExamples[Math.floor(rng() * usableExamples.length)];
+    const primaryEx = target.exIdx >= 0 ? target.exs[target.exIdx] : "";
+    const pickPrimary = Boolean(primaryEx && primaryEx.includes(target.w) && (preferPrimaryExample || rng() < 0.5));
+    const chosen = pickPrimary ? primaryEx : usableExamples[Math.floor(rng() * usableExamples.length)];
+    usesPrimaryAudio = Boolean(primaryEx && chosen === primaryEx);
     maskedObj = maskIdiomInSentence(chosen, target.w);
     if (!maskedObj) return null;
   }
@@ -323,6 +355,7 @@ export function buildClozeQuestion(target, pool, opts = {}) {
   return {
     kind: "cloze",
     sourceType,
+    usesPrimaryAudio,
     tag: questionTag,
     target,
     promptParts: maskedObj,
@@ -472,14 +505,97 @@ export function buildXingYinQuestion(target, pool, opts = {}) {
 }
 
 /**
+ * 建構「聽故事 → 壓縮回四字」題目（Story Compression Quiz）
+ * 嚴格遵守 CC BY-ND 3.0：原字呈現教育部《成語典》「典故說明」開頭段落，
+ * 僅將文中出現的目標成語與同源參考詞遮罩為 ＿＿＿＿，反向訓練「故事 → 四字壓縮」連結。
+ */
+export function buildStoryCompressQuestion(target, pool, opts = {}) {
+  const { rng = Math.random, count = 4 } = opts;
+  const rawStory = String(target.story || "").trim();
+  if (!rawStory) return null;
+
+  // 遮罩目標成語及長度 >= 3 的同源參考詞，避免洩題
+  const toMask = [target.w, ...(target.ref || []).filter((r) => r && r.length >= 3)]
+    .sort((a, b) => b.length - a.length);
+  let maskedFull = rawStory;
+  for (const term of toMask) {
+    maskedFull = maskWordOccurrences(maskedFull, term);
+  }
+
+  // 取原典故前 1–2 句自然收尾於句號的完整原字片段（約 65–165 字，不截斷半句）
+  const paragraphs = maskedFull.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+  const firstPara = paragraphs[0] || maskedFull;
+  let excerpt = firstPara;
+  if (excerpt.length > 165) {
+    const sentences = firstPara.match(/[^。！？]+[。！？]?/g) || [firstPara];
+    let acc = "";
+    for (const s of sentences) {
+      if (acc.length > 0 && acc.length + s.length > 165) break;
+      acc += s;
+      if (acc.length >= 75) break;
+    }
+    excerpt = acc || firstPara.slice(0, 160);
+  }
+
+  const forcedDiscWords = (target.disc?.peers || []).filter((p) => p !== target.w);
+  const distractors = selectSmartDistractors(target, pool, {
+    forcedDiscWords,
+    count,
+    rng,
+  });
+
+  const choices = shuffle(
+    [
+      {
+        id: target.id,
+        label: target.w,
+        zy: target.zyPrimary || target.zy,
+        sem: target.sem,
+        tone: target.tone,
+        isCorrect: true,
+        reasonTag: "answer",
+      },
+      ...distractors.map(({ item, reasonTag }) => ({
+        id: item.id,
+        label: item.w,
+        zy: item.zyPrimary || item.zy,
+        sem: item.sem,
+        tone: item.tone,
+        isCorrect: false,
+        reasonTag,
+      })),
+    ],
+    rng
+  );
+
+  return {
+    kind: "story_compress",
+    sourceType: "story_compress",
+    tag: "📦 故事壓縮 · 典故反推四字",
+    target,
+    promptText: excerpt,
+    fullPromptText: maskedFull,
+    isTruncated: excerpt.length < maskedFull.length,
+    subHint: target.srcName ? `典源線索：${target.srcName}` : "想一想：這段典故被壓縮成哪四個字？",
+    choices,
+  };
+}
+
+/**
  * 建構「易混辨析 & 釋義快刷」題目（Discrimination / Meaning Quiz）
  * 依 scope / forceSubMode 自動適配：
+ * - story：聽故事壓縮回四字（原典故說明反推）
  * - xingyin：形音辨誤專區
  * - disc：官方易混辨識對照（〇/ㄨ 例句或辨異側重提示）
  * - meaning：依教育部原語義說明／使用類別選出正確成語
  */
 export function buildMeaningQuestion(target, pool, opts = {}) {
   const { rng = Math.random, scope = "all", forceSubMode = null, count = 4 } = opts;
+
+  if (forceSubMode === "story") {
+    const storyQ = buildStoryCompressQuestion(target, pool, opts);
+    if (storyQ) return storyQ;
+  }
 
   if (forceSubMode === "xingyin" || (!forceSubMode && scope === "xingyin" && target.flags?.hasXingYin)) {
     return buildXingYinQuestion(target, pool, opts);

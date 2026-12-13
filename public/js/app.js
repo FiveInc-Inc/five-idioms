@@ -5,7 +5,7 @@
 import { AudioEngine } from "./audio-engine.js";
 import { buildAndroidIntentUrl, buildLineShareUrl, detectInAppBrowser } from "./browser-guard.js";
 import { DataStore } from "./data-store.js";
-import { buildClozeQuestion, buildMeaningQuestion } from "./quiz-engine.js";
+import { alignIdiomRuby, buildClozeQuestion, buildMeaningQuestion } from "./quiz-engine.js";
 import { createScreenInspector } from "./screen-code.js";
 import { buildSessionQueue, computeStats, getMasteryState, reviewCard } from "./srs.js";
 import { StatsCollector } from "./stats-client.js";
@@ -105,6 +105,43 @@ let inAppBannerVisible = false;
 let currentTrends = null;
 let activeTrendTab = "hot";
 
+function renderIdiomRubyHtml(word, zyPrimary, { forceShow = false, wrapSpan = true } = {}) {
+  const show = forceShow || state.settings.showZhuyin !== false;
+  if (!show || !zyPrimary) {
+    return esc(word);
+  }
+  const res = alignIdiomRuby(word, zyPrimary);
+  const inner = res.aligned
+    ? res.pairs
+        .map((p) => (p.isHan ? `<ruby>${esc(p.ch)}<rt>${esc(p.zy)}</rt></ruby>` : esc(p.ch)))
+        .join("")
+    : `<ruby>${esc(word)}<rt>${esc(res.zy)}</rt></ruby>`;
+  return wrapSpan ? `<span class="idiom-ruby">${inner}</span>` : inner;
+}
+
+function refreshActiveRubyLabels() {
+  for (const mode of ["cloze", "disc"]) {
+    const q = quizState[mode].current;
+    if (!q || q.kind === "xingyin_pron") continue;
+    $$(`#${mode}-choices [data-choice-label]`).forEach((el) => {
+      const c = q.choices[Number(el.dataset.choiceLabel)];
+      if (c) el.innerHTML = renderIdiomRubyHtml(c.label, c.zy);
+    });
+  }
+}
+
+// 聽音解壓縮（Hash Key -> 故事解壓縮翻牌模式）
+const unpack = {
+  queue: [],
+  index: 0,
+  current: null,
+  revealed: false,
+  easyCount: 0,
+  midCount: 0,
+  hardItems: [],
+  phase: "idle",
+};
+
 // 測驗狀態（語境挖空 / 易混辨析共用結構）
 const quizState = {
   cloze: { queue: [], index: 0, current: null, answered: false, correctCount: 0, wrongItems: [], phase: "idle" },
@@ -150,12 +187,20 @@ function showToast(msg) {
 }
 
 function updateScreenBadge() {
-  const qPhase = currentTab === "cloze" ? quizState.cloze.phase : currentTab === "disc" ? quizState.disc.phase : "idle";
+  const qPhase =
+    currentTab === "unpack"
+      ? unpack.phase
+      : currentTab === "cloze"
+        ? quizState.cloze.phase
+        : currentTab === "disc"
+          ? quizState.disc.phase
+          : "idle";
   const syncCode = getSavedSyncCode();
   const audioTag = audio.hasPrebuiltAudio(1) ? `MP3/${state.settings.voice === "yunjhe" ? "男" : "女"}` : "WebSpeech";
   screenInspector.update({
     tab: currentTab,
     quizState: qPhase,
+    blindAudioMode: Boolean(state.settings.blindAudioCloze),
     commutePlaying: commute.playing,
     libraryFilter: library.filter,
     hasAliasMatch: library.hasAliasMatch,
@@ -172,6 +217,25 @@ function applySettingsToUi() {
   document.documentElement.dataset.theme = theme;
   const themeObj = THEME_CYCLE.find((t) => t.id === theme) || THEME_CYCLE[0];
   $("#btn-theme").textContent = themeObj.label;
+
+  const showZhuyin = state.settings.showZhuyin !== false;
+  const btnZhuyin = $("#btn-zhuyin");
+  if (btnZhuyin) {
+    btnZhuyin.textContent = showZhuyin ? "注音 開" : "注音 關";
+    btnZhuyin.classList.toggle("is-on", showZhuyin);
+  }
+
+  const autoSpeak = state.settings.unpackAutoSpeak !== false;
+  const btnAutoSpeak = $("#unpack-autospeak-btn");
+  if (btnAutoSpeak) {
+    btnAutoSpeak.textContent = autoSpeak ? "自動播音 開" : "自動播音 關";
+    btnAutoSpeak.classList.toggle("is-on", autoSpeak);
+  }
+
+  const clozeMode = state.settings.blindAudioCloze ? "blind" : "read";
+  $$("#cloze-mode-strip .chip").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.clozeMode === clozeMode);
+  });
 
   const voice = state.settings.voice || "hsiaochen";
   $("#btn-voice").textContent = voice === "yunjhe" ? "男聲" : "女聲";
@@ -233,6 +297,8 @@ function renderInAppBanner() {
 async function switchTab(tab, { autoStart = false } = {}) {
   if (tab !== "commute" && commute.playing) {
     stopCommute();
+  } else if (tab !== currentTab) {
+    audio.stop();
   }
   currentTab = tab;
   $$(".view-panel").forEach((sec) => sec.classList.toggle("active", sec.id === `view-${tab}`));
@@ -240,6 +306,10 @@ async function switchTab(tab, { autoStart = false } = {}) {
 
   if (tab === "home") {
     await renderHome();
+  } else if (tab === "unpack") {
+    if (autoStart || unpack.phase === "idle") {
+      await startUnpack();
+    }
   } else if (tab === "cloze") {
     if (autoStart || quizState.cloze.phase === "idle") {
       await startQuiz("cloze");
@@ -518,6 +588,265 @@ function bindDetailInteractiveButtons(container) {
   });
 }
 
+/* ==================== Unpack Mode (Hash Key -> Story Decompression) ==================== */
+async function startUnpack({ customQueue = null } = {}) {
+  const scope = state.settings.selectedScope || "sh-core";
+  await store.loadAll();
+  const scopePool = await store.loadScope(scope);
+
+  let queue = customQueue;
+  if (!queue) {
+    queue = buildSessionQueue(scopePool, state.progress, {
+      sessionSize: state.settings.sessionSize || 15,
+      onlyMistakes: scope === "mistakes",
+      onlyDisc: scope === "disc",
+      onlyXingYin: scope === "xingyin",
+    });
+  }
+
+  unpack.queue = queue;
+  unpack.index = 0;
+  unpack.current = null;
+  unpack.revealed = false;
+  unpack.easyCount = 0;
+  unpack.midCount = 0;
+  unpack.hardItems = [];
+
+  if (queue.length === 0) {
+    unpack.phase = "empty";
+    $("#unpack-stage-wrap").style.display = "none";
+    const sum = $("#unpack-summary");
+    sum.style.display = "block";
+    sum.innerHTML = `
+      <h3>目前範圍內沒有符合的成語</h3>
+      <p class="section-meta">${scope === "mistakes" ? "太棒了！你的錯題本目前是空的。" : "請切換其他級別或專區後再試。"}</p>
+      <div style="margin-top:14px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+        <button type="button" class="btn btn-primary" data-back-home>回首頁切換範圍</button>
+      </div>
+    `;
+    sum.querySelector("[data-back-home]")?.addEventListener("click", () => switchTab("home"));
+    updateScreenBadge();
+    return;
+  }
+
+  $("#unpack-summary").style.display = "none";
+  $("#unpack-stage-wrap").style.display = "block";
+  renderUnpackCard();
+}
+
+function renderUnpackCard() {
+  const item = unpack.queue[unpack.index];
+  if (!item) {
+    renderUnpackSummary();
+    return;
+  }
+
+  unpack.current = item;
+  unpack.revealed = false;
+  unpack.phase = "front";
+
+  const total = unpack.queue.length;
+  const scope = state.settings.selectedScope || "sh-core";
+  $("#unpack-progress").textContent = `${unpack.index + 1} / ${total}`;
+  $("#unpack-bar").style.width = `${Math.round((unpack.index / total) * 100)}%`;
+  $("#unpack-tag").textContent = `🔑 讀音 Hash Key · L${item.l} ${SCOPE_LABELS[scope] || ""}`;
+  $("#unpack-hero-word").innerHTML = renderIdiomRubyHtml(item.w, item.zyPrimary || item.zy, {
+    forceShow: true,
+    wrapSpan: false,
+  });
+  $("#unpack-pinyin").textContent = item.py || "";
+  $("#unpack-front-actions").style.display = "flex";
+  $("#unpack-back-content").style.display = "none";
+
+  audio.prefetchIdiom(item);
+  const nextItem = unpack.queue[unpack.index + 1];
+  if (nextItem) audio.prefetchIdiom(nextItem);
+
+  if (state.settings.unpackAutoSpeak !== false) {
+    audio.speakIdiom(item);
+  }
+  updateScreenBadge();
+}
+
+function revealUnpack() {
+  const item = unpack.current;
+  if (!item || unpack.revealed) return;
+
+  unpack.revealed = true;
+  unpack.phase = "reveal";
+  $("#unpack-front-actions").style.display = "none";
+  $("#unpack-back-content").style.display = "block";
+
+  const primaryEx = item.exIdx >= 0 ? item.exs?.[item.exIdx] : item.exs?.[0];
+  $("#unpack-play-story").style.display = item.story ? "inline-flex" : "none";
+  $("#unpack-play-ex").style.display = primaryEx ? "inline-flex" : "none";
+
+  const toneHtml =
+    item.tone === "pos"
+      ? `<span class="tone-badge pos">褒義</span>`
+      : item.tone === "neg"
+        ? `<span class="tone-badge neg">貶義</span>`
+        : "";
+
+  const xyHtml = item.xy
+    ? `<div class="callout-warn"><strong>⚠️ 形音辨誤（教育部原文）</strong><div style="margin-top:4px;">${esc(item.xy)}</div></div>`
+    : "";
+
+  let discHtml = "";
+  if (item.disc && (item.disc.same || item.disc.diff)) {
+    discHtml = `
+      <div class="callout-disc">
+        <strong>⚖️ 官方易混辨識（教育部原文）</strong>
+        ${item.disc.same ? `<div style="margin-top:4px;"><strong>同：</strong>${esc(item.disc.same)}</div>` : ""}
+        ${item.disc.diff ? `<div style="margin-top:4px;"><strong>異：</strong>${esc(item.disc.diff)}</div>` : ""}
+      </div>
+    `;
+  }
+
+  const renderRelChips = (list) =>
+    list
+      .map((w) => {
+        const hit = store.getByWord(w);
+        return hit
+          ? `<button type="button" class="rel-chip clickable" data-open-idiom="${esc(hit.id)}">${esc(w)}</button>`
+          : `<span class="rel-chip">${esc(w)}</span>`;
+      })
+      .join("");
+
+  const synAntHtml =
+    item.syn?.length || item.ant?.length
+      ? `
+      <div class="detail-block">
+        ${item.syn?.length ? `<div class="detail-label">近義成語</div><div class="rel-chips">${renderRelChips(item.syn)}</div>` : ""}
+        ${item.ant?.length ? `<div class="detail-label" style="margin-top:8px;">反義成語</div><div class="rel-chips">${renderRelChips(item.ant)}</div>` : ""}
+      </div>
+    `
+      : "";
+
+  const layersEl = $("#unpack-layers");
+  layersEl.innerHTML = `
+    <div class="unpack-layer">
+      <div class="unpack-layer-head">
+        <span class="unpack-layer-title">📦 第一層：字面原意與典源</span>
+        ${item.srcName ? `<span class="mini-badge">${esc(item.srcName)}</span>` : ""}
+      </div>
+      <p class="detail-text">${esc(item.def)}</p>
+    </div>
+
+    ${
+      item.story
+        ? `
+      <div class="unpack-layer story-layer">
+        <div class="unpack-layer-head">
+          <span class="unpack-layer-title">📖 第二層：典故故事（教育部《成語典》原文）</span>
+        </div>
+        <p class="detail-text">${esc(item.story)}</p>
+      </div>
+    `
+        : ""
+    }
+
+    <div class="unpack-layer">
+      <div class="unpack-layer-head">
+        <span class="unpack-layer-title">🎯 第三層：現代語境與例句</span>
+        <span style="display:inline-flex;gap:6px;align-items:center;">
+          ${item.cat ? `<span class="mini-badge">${esc(item.cat)}</span>` : ""}
+          ${toneHtml}
+        </span>
+      </div>
+      <p class="detail-text">${esc(item.sem)}</p>
+      ${
+        primaryEx
+          ? `<div class="detail-block"><div class="detail-label">原例句</div><p class="detail-text" style="font-weight:700;">${esc(primaryEx)}</p></div>`
+          : ""
+      }
+      ${xyHtml}
+      ${discHtml}
+      ${synAntHtml}
+    </div>
+  `;
+
+  bindDetailInteractiveButtons(layersEl);
+  updateScreenBadge();
+}
+
+function rateUnpack(quality) {
+  const item = unpack.current;
+  if (!item || !unpack.revealed) return;
+
+  const nextCard = reviewCard(state.progress[item.id], quality);
+  state.progress[item.id] = nextCard;
+  recordDailyActivity(state, { reviewed: 1, correct: quality >= 3 ? 1 : 0 });
+  saveState(state);
+  statsCollector.record(item.id, { isMistake: quality === 1, mode: "quiz" });
+
+  if (quality >= 5) unpack.easyCount += 1;
+  else if (quality >= 3) unpack.midCount += 1;
+  else unpack.hardItems.push(item);
+
+  audio.stop();
+  unpack.index += 1;
+  renderUnpackCard();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function renderUnpackSummary() {
+  unpack.phase = "summary";
+  const total = unpack.queue.length;
+  $("#unpack-bar").style.width = "100%";
+  $("#unpack-stage-wrap").style.display = "none";
+  const sumEl = $("#unpack-summary");
+  sumEl.style.display = "block";
+
+  const hardHtml = unpack.hardItems.length
+    ? `
+      <div class="summary-mistakes">
+        <div class="detail-label">沒印象的成語（已收錄至錯題本，點擊看詳解）：</div>
+        ${unpack.hardItems
+          .map(
+            (item) => `
+          <button type="button" class="idiom-row" data-open-idiom="${esc(item.id)}">
+            <div>
+              <span class="idiom-row-title">${esc(item.w)}</span>
+              <span class="idiom-row-zy">${esc(item.zyPrimary)}</span>
+              <div class="idiom-row-sem">${esc(item.sem)}</div>
+            </div>
+          </button>`
+          )
+          .join("")}
+      </div>
+    `
+    : `<p class="section-meta" style="margin-top:10px;">🎉 本輪讀音 Hash Key 全數解壓縮成功！</p>`;
+
+  const clozeEligible = unpack.queue.filter((x) => x.flags?.hasCloze);
+
+  sumEl.innerHTML = `
+    <div class="stage-pill">聽音解壓縮 · 本輪結算</div>
+    <div class="summary-score">${unpack.easyCount + unpack.midCount} / ${total}</div>
+    <p class="section-meta">⚡ 秒解壓縮 ${unpack.easyCount} 條 ｜ 🤔 想了一下 ${unpack.midCount} 條 ｜ 😵 沒印象 ${unpack.hardItems.length} 條</p>
+    ${hardHtml}
+    <div style="margin-top:18px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+      ${unpack.hardItems.length ? `<button type="button" class="btn btn-primary" id="unpack-retry-hard">重練沒印象的 ${unpack.hardItems.length} 條</button>` : ""}
+      ${clozeEligible.length ? `<button type="button" class="btn btn-primary" id="unpack-verify-cloze">✍️ 用「語境挖空」驗收本輪成語</button>` : ""}
+      <button type="button" class="btn" id="unpack-next-round">再練一輪解壓縮</button>
+      <button type="button" class="btn" id="unpack-sum-home">回首頁</button>
+    </div>
+  `;
+
+  bindDetailInteractiveButtons(sumEl);
+  $("#unpack-retry-hard")?.addEventListener("click", () => startUnpack({ customQueue: unpack.hardItems.slice() }));
+  $("#unpack-verify-cloze")?.addEventListener("click", async () => {
+    const verifyQueue = clozeEligible.slice();
+    await switchTab("cloze");
+    await startQuiz("cloze", { customQueue: verifyQueue });
+  });
+  $("#unpack-next-round")?.addEventListener("click", () => startUnpack());
+  $("#unpack-sum-home")?.addEventListener("click", () => switchTab("home"));
+
+  statsCollector.flush();
+  updateScreenBadge();
+}
+
 /* ==================== Quiz Modes (Cloze & Disc) ==================== */
 async function startQuiz(mode, { customQueue = null } = {}) {
   const qs = quizState[mode];
@@ -534,8 +863,11 @@ async function startQuiz(mode, { customQueue = null } = {}) {
       onlyXingYin: scope === "xingyin" || (mode === "disc" && qs.subMode === "xingyin"),
       requireCloze: mode === "cloze",
     };
-    const basePool =
+    let basePool =
       mode === "disc" && (qs.subMode === "disc" || qs.subMode === "xingyin") ? allPool : scopePool;
+    if (mode === "disc" && qs.subMode === "story") {
+      basePool = basePool.filter((x) => Boolean(x.story && x.story.trim()));
+    }
     queue = buildSessionQueue(basePool, state.progress, queueOpts);
   }
 
@@ -551,7 +883,9 @@ async function startQuiz(mode, { customQueue = null } = {}) {
       ? "易混辨識專區 (353)"
       : mode === "disc" && qs.subMode === "xingyin"
         ? "易錯形音專區 (208)"
-        : SCOPE_LABELS[scope] || scope;
+        : mode === "disc" && qs.subMode === "story"
+          ? `${SCOPE_LABELS[scope] || scope} · 故事壓縮`
+          : SCOPE_LABELS[scope] || scope;
   $(`#${mode}-scope-label`).textContent = scopeLabel;
 
   if (queue.length === 0) {
@@ -585,9 +919,13 @@ function renderQuizQuestion(mode, allPool) {
   }
 
   const scope = state.settings.selectedScope || "sh-core";
+  const isBlindCloze = mode === "cloze" && Boolean(state.settings.blindAudioCloze);
   const question =
     mode === "cloze"
-      ? buildClozeQuestion(target, allPool, { preferDisc: scope === "disc" })
+      ? buildClozeQuestion(target, allPool, {
+          preferDisc: scope === "disc",
+          preferPrimaryExample: isBlindCloze,
+        })
       : buildMeaningQuestion(target, allPool, {
           scope,
           forceSubMode: qs.subMode === "auto" ? null : qs.subMode,
@@ -611,7 +949,25 @@ function renderQuizQuestion(mode, allPool) {
 
   if (mode === "cloze") {
     const p = question.promptParts;
-    $("#cloze-sentence").innerHTML = `${esc(p.before)}<span class="blank-slot" id="cloze-blank">＿＿＿＿</span>${esc(p.after)}`;
+    const sentenceEl = $("#cloze-sentence");
+    const blindBox = $("#cloze-blind-box");
+    const peekBtn = $("#cloze-peek-btn");
+    const blindCap = $("#cloze-blind-caption");
+
+    sentenceEl.innerHTML = `${esc(p.before)}<span class="blank-slot" id="cloze-blank">＿＿＿＿</span>${esc(p.after)}`;
+    if (isBlindCloze) {
+      blindBox.style.display = "block";
+      sentenceEl.style.display = "none";
+      peekBtn.style.display = "inline-flex";
+      blindCap.textContent =
+        audio.hasPrebuiltAudio(target.l) && question.usesPrimaryAudio
+          ? "🎧 正在播放 Azure 真人例句，聽出並選出對應成語（點圓鈕可重播）"
+          : "🎧 聆聽例句，選出聽到的成語（點圓鈕可重播）";
+      audio.speakExample(target, question.restoredText);
+    } else {
+      blindBox.style.display = "none";
+      sentenceEl.style.display = "block";
+    }
   } else {
     const spotEl = $("#disc-spotlight");
     if (question.kind === "xingyin_pron" && question.highlightChar) {
@@ -630,30 +986,57 @@ function renderQuizQuestion(mode, allPool) {
     } else {
       $("#disc-prompt").textContent = question.promptText;
     }
+
+    const expandWrap = $("#disc-expand-wrap");
+    if (expandWrap) {
+      expandWrap.style.display = question.kind === "story_compress" && question.isTruncated ? "block" : "none";
+    }
     $("#disc-subhint").textContent = question.subHint || "";
   }
 
+  const isPronChoice = question.kind === "xingyin_pron";
   const choicesEl = $(`#${mode}-choices`);
   choicesEl.innerHTML = question.choices
-    .map(
-      (c, i) => `
-      <button type="button" class="choice-btn" data-choice-idx="${i}">
-        <span class="choice-key">${i + 1}</span>
-        <span class="choice-body">
-          <span class="choice-label">${esc(c.label)}</span>
-          <span class="choice-meta" data-choice-meta></span>
-        </span>
-      </button>
-    `
-    )
+    .map((c, i) => {
+      const labelHtml = isPronChoice ? esc(c.label) : renderIdiomRubyHtml(c.label, c.zy);
+      const previewBtnHtml = isPronChoice
+        ? ""
+        : `<button type="button" class="choice-audio-btn" data-preview-idx="${i}" aria-label="試聽 ${esc(c.label)}" title="先聽讀音（不作答）">🔊</button>`;
+      return `
+        <div class="choice-card-wrap">
+          <button type="button" class="choice-btn" data-choice-idx="${i}">
+            <span class="choice-key">${i + 1}</span>
+            <span class="choice-body">
+              <span class="choice-label" data-choice-label="${i}">${labelHtml}</span>
+              <span class="choice-meta" data-choice-meta></span>
+            </span>
+          </button>
+          ${previewBtnHtml}
+        </div>
+      `;
+    })
     .join("");
 
   choicesEl.querySelectorAll(".choice-btn").forEach((btn) => {
     btn.addEventListener("click", () => handleQuizAnswer(mode, Number(btn.dataset.choiceIdx)));
   });
 
-  // 背景預載 MP3
+  choicesEl.querySelectorAll(".choice-audio-btn").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      audio.unlock();
+      const c = question.choices[Number(btn.dataset.previewIdx)];
+      if (!c) return;
+      const item = store.getById(c.id);
+      if (item) audio.speakIdiom(item);
+      else audio.speakText(c.label);
+    });
+  });
+
+  // 背景預載 MP3（正解與下題）
   audio.prefetchIdiom(target);
+  const nextTarget = qs.queue[qs.index + 1];
+  if (nextTarget) audio.prefetchIdiom(nextTarget);
   updateScreenBadge();
 }
 
@@ -695,6 +1078,13 @@ function handleQuizAnswer(mode, choiceIdx) {
       metaEl.textContent = c.sem.length > 26 ? `${c.sem.slice(0, 26)}…` : c.sem;
     }
   });
+
+  // 盲聽模式作答後還原顯示完整例句
+  if (mode === "cloze" && state.settings.blindAudioCloze) {
+    $("#cloze-sentence").style.display = "block";
+    $("#cloze-peek-btn").style.display = "none";
+    $("#cloze-blind-caption").textContent = "已揭曉完整例句（點上方圓鈕可重聽）";
+  }
 
   // 填入挖空處
   const blankEl = $(`#${mode}-blank`);
@@ -1153,6 +1543,14 @@ async function runCloudSync(code) {
 /* ==================== Global Event Wiring ==================== */
 function bindEvents() {
   // Topbar controls
+  $("#btn-zhuyin")?.addEventListener("click", () => {
+    state.settings.showZhuyin = !(state.settings.showZhuyin !== false);
+    saveState(state);
+    applySettingsToUi();
+    refreshActiveRubyLabels();
+    showToast(state.settings.showZhuyin ? "已開啟選項逐字注音（Hash Key 友善）" : "已關閉選項注音（模擬無注音考場）");
+  });
+
   $("#btn-voice").addEventListener("click", () => {
     state.settings.voice = state.settings.voice === "yunjhe" ? "hsiaochen" : "yunjhe";
     saveState(state);
@@ -1188,10 +1586,63 @@ function bindEvents() {
     });
   });
 
-  $("#start-cloze-btn").addEventListener("click", () => switchTab("cloze", { autoStart: true }));
-  $("#start-disc-btn").addEventListener("click", () => switchTab("disc", { autoStart: true }));
+  $("#start-unpack-btn")?.addEventListener("click", () => {
+    audio.unlock();
+    switchTab("unpack", { autoStart: true });
+  });
+  $("#start-cloze-btn").addEventListener("click", () => {
+    audio.unlock();
+    switchTab("cloze", { autoStart: true });
+  });
+  $("#start-story-btn")?.addEventListener("click", () => {
+    audio.unlock();
+    quizState.disc.subMode = "story";
+    $$("#disc-submode-strip .chip").forEach((b) =>
+      b.classList.toggle("active", b.dataset.discMode === "story")
+    );
+    switchTab("disc", { autoStart: true });
+  });
+  $("#start-disc-btn").addEventListener("click", () => {
+    if (quizState.disc.subMode === "story") {
+      quizState.disc.subMode = "auto";
+      $$("#disc-submode-strip .chip").forEach((b) =>
+        b.classList.toggle("active", b.dataset.discMode === "auto")
+      );
+    }
+    switchTab("disc", { autoStart: true });
+  });
   $("#start-commute-btn").addEventListener("click", () => switchTab("commute"));
   $("#open-library-btn").addEventListener("click", () => switchTab("library"));
+
+  // Unpack controls
+  $("#unpack-back-btn")?.addEventListener("click", () => switchTab("home"));
+  $("#unpack-autospeak-btn")?.addEventListener("click", () => {
+    state.settings.unpackAutoSpeak = !(state.settings.unpackAutoSpeak !== false);
+    saveState(state);
+    applySettingsToUi();
+  });
+  $("#unpack-play-btn")?.addEventListener("click", () => {
+    audio.unlock();
+    if (unpack.current) audio.speakIdiom(unpack.current);
+  });
+  $("#unpack-reveal-btn")?.addEventListener("click", () => revealUnpack());
+  $("#unpack-replay-word")?.addEventListener("click", () => {
+    audio.unlock();
+    if (unpack.current) audio.speakIdiom(unpack.current);
+  });
+  $("#unpack-play-story")?.addEventListener("click", () => {
+    audio.unlock();
+    if (unpack.current?.story) audio.speakText(unpack.current.story);
+  });
+  $("#unpack-play-ex")?.addEventListener("click", () => {
+    audio.unlock();
+    if (!unpack.current) return;
+    const ex = unpack.current.exIdx >= 0 ? unpack.current.exs?.[unpack.current.exIdx] : unpack.current.exs?.[0];
+    if (ex) audio.speakExample(unpack.current, ex);
+  });
+  $$("[data-unpack-rate]").forEach((btn) => {
+    btn.addEventListener("click", () => rateUnpack(Number(btn.dataset.unpackRate)));
+  });
 
   // Trends tabs
   $$("[data-trend-tab]").forEach((btn) => {
@@ -1223,12 +1674,44 @@ function bindEvents() {
   $("#cloze-back-btn").addEventListener("click", () => switchTab("home"));
   $("#disc-back-btn").addEventListener("click", () => switchTab("home"));
 
+  // Cloze read vs blind audio mode switch
+  $$("#cloze-mode-strip .chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      audio.unlock();
+      state.settings.blindAudioCloze = btn.dataset.clozeMode === "blind";
+      saveState(state);
+      applySettingsToUi();
+      startQuiz("cloze");
+    });
+  });
+
+  $("#cloze-blind-play-orb")?.addEventListener("click", () => {
+    audio.unlock();
+    const q = quizState.cloze.current;
+    if (q) audio.speakExample(q.target, q.restoredText);
+  });
+
+  $("#cloze-peek-btn")?.addEventListener("click", () => {
+    $("#cloze-sentence").style.display = "block";
+    $("#cloze-peek-btn").style.display = "none";
+  });
+
   $("#cloze-speak-btn").addEventListener("click", () => {
     audio.unlock();
     const q = quizState.cloze.current;
     if (!q) return;
-    if (quizState.cloze.answered) audio.speakExample(q.target, q.restoredText);
-    else audio.speakText(q.promptText.replace(/＿＿＿＿/g, "空白"));
+    if (quizState.cloze.answered || state.settings.blindAudioCloze) {
+      audio.speakExample(q.target, q.restoredText);
+    } else {
+      audio.speakText(q.promptText.replace(/＿＿＿＿/g, "空白"));
+    }
+  });
+
+  $("#disc-expand-story")?.addEventListener("click", () => {
+    const q = quizState.disc.current;
+    if (!q || !q.fullPromptText) return;
+    $("#disc-prompt").textContent = q.fullPromptText;
+    $("#disc-expand-wrap").style.display = "none";
   });
 
   $("#disc-speak-btn").addEventListener("click", () => {
@@ -1237,7 +1720,7 @@ function bindEvents() {
     if (!q) return;
     if (quizState.disc.answered) audio.speakIdiom(q.target);
     else if (q.kind === "xingyin_pron") audio.speakText(q.subHint || q.promptText);
-    else audio.speakText(q.promptText.replace(/＿＿＿＿/g, "空白"));
+    else audio.speakText(($("#disc-prompt").textContent || q.promptText).replace(/＿＿＿＿/g, "空白"));
   });
 
   // Disc submode chips
@@ -1383,6 +1866,21 @@ function bindEvents() {
     }
     const tag = e.target?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+    if (currentTab === "unpack") {
+      if (e.key === " " && unpack.current) {
+        e.preventDefault();
+        audio.unlock();
+        audio.speakIdiom(unpack.current);
+      } else if (e.key === "Enter" && unpack.phase === "front") {
+        e.preventDefault();
+        revealUnpack();
+      } else if (unpack.phase === "reveal" && /^[1-3]$/.test(e.key)) {
+        e.preventDefault();
+        rateUnpack(e.key === "1" ? 1 : e.key === "2" ? 3 : 5);
+      }
+      return;
+    }
 
     if (currentTab === "cloze" || currentTab === "disc") {
       const qs = quizState[currentTab];

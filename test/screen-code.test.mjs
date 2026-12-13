@@ -27,7 +27,13 @@ test("parseDebugQuery 解析常見 Debug 參數", () => {
 
 test("resolveScreenInfo 正確推導各模式與疊加彈窗編碼", () => {
   assert.equal(resolveScreenInfo({ tab: "home" }).codeText, "FI-HOME");
-  assert.equal(resolveScreenInfo({ tab: "cloze", quizState: "reveal" }).codeText, "FI-CLOZE-02");
+  assert.equal(resolveScreenInfo({ tab: "unpack", quizState: "front" }).codeText, "FI-UNPACK-01");
+  assert.equal(resolveScreenInfo({ tab: "unpack", quizState: "reveal" }).codeText, "FI-UNPACK-02");
+  assert.equal(resolveScreenInfo({ tab: "unpack", quizState: "summary" }).codeText, "FI-UNPACK-03");
+  assert.equal(resolveScreenInfo({ tab: "unpack", quizState: "empty" }).codeText, "FI-UNPACK-00");
+  assert.equal(resolveScreenInfo({ tab: "cloze", quizState: "question", blindAudioMode: false }).codeText, "FI-CLOZE-01");
+  assert.equal(resolveScreenInfo({ tab: "cloze", quizState: "question", blindAudioMode: true }).codeText, "FI-CLOZE-04");
+  assert.equal(resolveScreenInfo({ tab: "cloze", quizState: "reveal", blindAudioMode: true }).codeText, "FI-CLOZE-02");
   assert.equal(resolveScreenInfo({ tab: "disc", quizState: "summary" }).codeText, "FI-DISC-03");
   assert.equal(resolveScreenInfo({ tab: "commute", commutePlaying: true }).codeText, "FI-COMM-02");
   assert.equal(resolveScreenInfo({ tab: "library", libraryFilter: "xingyin" }).codeText, "FI-LIB-04");
@@ -38,5 +44,5 @@ test("resolveScreenInfo 正確推導各模式與疊加彈窗編碼", () => {
   );
 
   const md = formatCatalogMarkdown();
-  assert.ok(md.includes("`FI-HOME`") && md.includes("`FIM-LICENSE`"));
+  assert.ok(md.includes("`FI-HOME`") && md.includes("`FI-UNPACK-01`") && md.includes("`FI-CLOZE-04`") && md.includes("`FIM-LICENSE`"));
 });

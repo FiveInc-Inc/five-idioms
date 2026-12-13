@@ -5,8 +5,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  alignIdiomRuby,
   buildClozeQuestion,
   buildMeaningQuestion,
+  buildStoryCompressQuestion,
   buildXingYinQuestion,
   buildZhuyinToneChoices,
   hasSemanticOverlap,
@@ -124,4 +126,63 @@ test("buildMeaningQuestion 支援易混專區、形音專區與釋義快刷", ()
   assert.equal(qMeaning.kind, "meaning");
   assert.equal(qMeaning.choices.length, 4);
   assert.ok(!qMeaning.promptText.includes(level1[0].w));
+});
+
+test("alignIdiomRuby 精準逐字對齊漢字與注音並提供無法對齊之保底", () => {
+  const ok = alignIdiomRuby("一毛不拔", "ㄧ ㄇㄠˊ ㄅㄨˋ ㄅㄚˊ");
+  assert.equal(ok.aligned, true);
+  assert.deepEqual(
+    ok.pairs.map((p) => [p.ch, p.zy]),
+    [
+      ["一", "ㄧ"],
+      ["毛", "ㄇㄠˊ"],
+      ["不", "ㄅㄨˋ"],
+      ["拔", "ㄅㄚˊ"],
+    ]
+  );
+
+  // 含標點（如「五十步，笑百步」）仍僅對齊漢字
+  const punct = alignIdiomRuby("五十步，笑百步", "ㄨˇ ㄕˊ ㄅㄨˋ ㄒㄧㄠˋ ㄅㄞˇ ㄅㄨˋ");
+  assert.equal(punct.aligned, true);
+  assert.equal(punct.pairs[3].isHan, false);
+  assert.equal(punct.pairs[3].ch, "，");
+
+  // 音節數不符時優雅降級
+  const fallback = alignIdiomRuby("一毛不拔", "ㄧ ㄇㄠˊ");
+  assert.equal(fallback.aligned, false);
+  assert.equal(fallback.zy, "ㄧ ㄇㄠˊ");
+});
+
+test("buildClozeQuestion 盲聽模式 preferPrimaryExample 優先命中首選例句音檔", () => {
+  const rng = makeDeterministicRng(77);
+  const candidates = level1.filter((x) => x.exIdx >= 0 && x.exs?.[x.exIdx]?.includes(x.w)).slice(0, 25);
+  assert.ok(candidates.length >= 20);
+  for (const item of candidates) {
+    const q = buildClozeQuestion(item, samplePool, { rng, preferPrimaryExample: true });
+    assert.ok(q);
+    assert.equal(q.usesPrimaryAudio, true, `${item.w} 盲聽模式應優先命中已預錄的 *_ex.mp3 首選例句`);
+    assert.equal(q.restoredText, item.exs[item.exIdx]);
+    assert.equal(q.choices.length, 4);
+    assert.equal(q.choices.filter((c) => c.isCorrect).length, 1);
+  }
+});
+
+test("buildStoryCompressQuestion 與 buildMeaningQuestion(story) 原字遮罩典故且不洩題", () => {
+  const rng = makeDeterministicRng(135);
+  const storyItems = samplePool.filter((x) => x.story && x.story.trim().length > 40).slice(0, 25);
+  assert.ok(storyItems.length >= 20);
+
+  for (const item of storyItems) {
+    const q = buildStoryCompressQuestion(item, samplePool, { rng });
+    assert.ok(q);
+    assert.equal(q.kind, "story_compress");
+    assert.equal(q.choices.length, 4);
+    assert.equal(q.choices.filter((c) => c.isCorrect).length, 1);
+    assert.equal(new Set(q.choices.map((c) => c.label)).size, 4);
+    assert.ok(!q.promptText.includes(item.w), `${item.w} 故事題幹不應洩漏答案成語`);
+    assert.ok(!q.fullPromptText.includes(item.w), `${item.w} 展開完整故事也不應洩漏答案成語`);
+  }
+
+  const routed = buildMeaningQuestion(storyItems[0], samplePool, { forceSubMode: "story", rng });
+  assert.equal(routed.kind, "story_compress");
 });

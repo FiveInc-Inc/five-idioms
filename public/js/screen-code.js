@@ -22,13 +22,20 @@ export const SCREEN_CATALOG = [
   // 首頁與總覽
   { group: "首頁與總覽", code: "FI-HOME", name: "今日首頁｜五分鐘總覽", target: "#view-home" },
 
+  // 聽音解壓縮（Hash Key → 故事解壓縮翻牌模式）
+  { group: "聽音解壓縮", code: "FI-UNPACK-01", name: "聽音解壓縮｜讀音 Hash Key 正面", target: "#view-unpack (未解壓縮)" },
+  { group: "聽音解壓縮", code: "FI-UNPACK-02", name: "聽音解壓縮｜故事與語境展開", target: "#view-unpack (已解壓縮自評)" },
+  { group: "聽音解壓縮", code: "FI-UNPACK-03", name: "聽音解壓縮｜本輪結算與回顧", target: "#view-unpack (#unpack-summary)" },
+  { group: "聽音解壓縮", code: "FI-UNPACK-00", name: "聽音解壓縮｜空題提示", target: "#view-unpack (無符合條目)" },
+
   // 語境挖空四選一
   { group: "語境挖空四選一", code: "FI-CLOZE-01", name: "語境挖空四選一｜讀句作答中", target: "#view-cloze (作答前)" },
+  { group: "語境挖空四選一", code: "FI-CLOZE-04", name: "語境挖空四選一｜盲聽例句作答中", target: "#view-cloze (盲聽模式作答前)" },
   { group: "語境挖空四選一", code: "FI-CLOZE-02", name: "語境挖空四選一｜揭曉與詳解", target: "#view-cloze (#cloze-reveal)" },
   { group: "語境挖空四選一", code: "FI-CLOZE-03", name: "語境挖空四選一｜本輪結算與錯題", target: "#view-cloze (#cloze-summary)" },
   { group: "語境挖空四選一", code: "FI-CLOZE-00", name: "語境挖空四選一｜空題提示", target: "#view-cloze (無可用例句題目)" },
 
-  // 易混辨析 & 釋義快刷
+  // 易混辨析 & 釋義快刷 & 故事壓縮
   { group: "易混辨析快刷", code: "FI-DISC-01", name: "易混辨析快刷｜讀題作答中", target: "#view-disc (作答前)" },
   { group: "易混辨析快刷", code: "FI-DISC-02", name: "易混辨析快刷｜揭曉與對照詳解", target: "#view-disc (#disc-reveal)" },
   { group: "易混辨析快刷", code: "FI-DISC-03", name: "易混辨析快刷｜本輪結算與錯題", target: "#view-disc (#disc-summary)" },
@@ -76,6 +83,7 @@ export function resolveScreenInfo(ctx = {}) {
   const {
     tab = "home",
     quizState = "idle",
+    blindAudioMode = false,
     commutePlaying = false,
     libraryFilter = "all",
     hasAliasMatch = false,
@@ -86,11 +94,16 @@ export function resolveScreenInfo(ctx = {}) {
   } = ctx;
 
   let baseCode = "FI-HOME";
-  if (tab === "cloze") {
+  if (tab === "unpack") {
+    if (quizState === "reveal") baseCode = "FI-UNPACK-02";
+    else if (quizState === "summary") baseCode = "FI-UNPACK-03";
+    else if (quizState === "empty") baseCode = "FI-UNPACK-00";
+    else baseCode = "FI-UNPACK-01";
+  } else if (tab === "cloze") {
     if (quizState === "reveal") baseCode = "FI-CLOZE-02";
     else if (quizState === "summary") baseCode = "FI-CLOZE-03";
     else if (quizState === "empty") baseCode = "FI-CLOZE-00";
-    else baseCode = "FI-CLOZE-01";
+    else baseCode = blindAudioMode ? "FI-CLOZE-04" : "FI-CLOZE-01";
   } else if (tab === "disc") {
     if (quizState === "reveal") baseCode = "FI-DISC-02";
     else if (quizState === "summary") baseCode = "FI-DISC-03";

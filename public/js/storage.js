@@ -12,6 +12,9 @@ export const DEFAULT_SETTINGS = {
   dailyGoal: 20,          // 每日目標複習數
   selectedScope: "sh-core", // 'jh' | 'sh-core' | 'sh-adv' | '1'..'6' | 'disc' | 'xingyin' | 'mistakes' | 'all'
   autoSpeak: false,       // 題目揭曉時自動朗讀
+  showZhuyin: true,       // 題目與選項顯示逐字注音（Hash Key 友善，預設開啟）
+  blindAudioCloze: false, // 語境挖空啟用盲聽例句模式（播放 Azure MP3）
+  unpackAutoSpeak: true,  // 聽音解壓縮卡片進卡自動播音
   commutePattern: "standard", // 'standard' | 'story' | 'quick'
 };
 

@@ -28,14 +28,19 @@
 
 ---
 
-## 完整對照表（25 項）
+## 完整對照表（30 項）
 
-### 主畫面與子狀態（`FI-*`，17 項）
+### 主畫面與子狀態（`FI-*`，22 項）
 
 | 編碼 | 畫面名稱 | 對應位置／狀態 |
 |---|---|---|
 | `FI-HOME` | 今日首頁｜五分鐘總覽 | `#view-home` |
+| `FI-UNPACK-01` | 聽音解壓縮｜讀音 Hash Key 正面 | `#view-unpack`（大字注音＋自動播 Azure 讀音，等待解壓縮） |
+| `FI-UNPACK-02` | 聽音解壓縮｜故事與語境展開 | `#view-unpack`（三層展開原釋義／典故故事／現代例句＋自評） |
+| `FI-UNPACK-03` | 聽音解壓縮｜本輪結算與回顧 | `#view-unpack`（`#unpack-summary`） |
+| `FI-UNPACK-00` | 聽音解壓縮｜空題提示 | `#view-unpack`（範圍內無符合條目） |
 | `FI-CLOZE-01` | 語境挖空四選一｜讀句作答中 | `#view-cloze`（作答前，目標成語遮罩） |
+| `FI-CLOZE-04` | 語境挖空四選一｜盲聽例句作答中 | `#view-cloze`（盲聽模式，播放 Azure 真人例句 MP3 作答前） |
 | `FI-CLOZE-02` | 語境挖空四選一｜揭曉與詳解 | `#view-cloze`（展開 `#cloze-reveal`） |
 | `FI-CLOZE-03` | 語境挖空四選一｜本輪結算與錯題 | `#view-cloze`（`#cloze-summary`） |
 | `FI-CLOZE-00` | 語境挖空四選一｜空題提示 | `#view-cloze`（範圍內無可用例句題目） |

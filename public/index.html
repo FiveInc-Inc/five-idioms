@@ -28,6 +28,7 @@
       </div>
 
       <div class="topbar-controls">
+        <button id="btn-zhuyin" class="ctrl-pill is-on" type="button" title="切換題目與選項逐字注音（Hash Key 友善）">注音 開</button>
         <button id="btn-voice" class="ctrl-pill" type="button" title="切換台灣女聲／男聲">女聲</button>
         <button id="btn-rate" class="ctrl-pill" type="button" title="切換朗讀語速">0.95x</button>
         <button id="btn-theme" class="ctrl-pill" type="button" title="切換宣紙／夜間／電子紙">宣紙</button>
@@ -43,7 +44,7 @@
       <div class="hero-card">
         <div class="hero-top">
           <div>
-            <p class="hero-greeting">每天 5 分鐘，看懂語境、辨清會考／學測易混成語</p>
+            <p class="hero-greeting">每天 5 分鐘，先建讀音 Hash Key、看懂典故與易混語境</p>
             <h2 class="hero-heading" id="home-headline">準備好練成語辨析了嗎？</h2>
             <p class="hero-desc" id="home-subtitle">教育部《成語典》1,664 主條 ＋ 3,825 異形別名（共 5,489 條）</p>
           </div>
@@ -95,19 +96,35 @@
         </div>
 
         <div class="mode-grid">
-          <button id="start-cloze-btn" class="mode-btn primary" type="button">
+          <button id="start-unpack-btn" class="mode-btn primary" type="button">
+            <span class="mode-ico" aria-hidden="true">🔓</span>
+            <span>
+              <span class="mode-name">聽音解壓縮（先學）</span>
+              <span class="mode-sub">聽真人讀音＋注音建 Hash Key，一鍵展開典故與例句</span>
+            </span>
+          </button>
+
+          <button id="start-cloze-btn" class="mode-btn" type="button">
             <span class="mode-ico" aria-hidden="true">✍️</span>
             <span>
-              <span class="mode-name">語境挖空四選一</span>
-              <span class="mode-sub">原例句挖空＋智慧干擾項，破解望文生義與褒貶誤用</span>
+              <span class="mode-name">語境挖空 & 盲聽</span>
+              <span class="mode-sub">讀句／🎧盲聽 Azure 真人例句雙模式，破解褒貶誤用</span>
+            </span>
+          </button>
+
+          <button id="start-story-btn" class="mode-btn" type="button">
+            <span class="mode-ico" aria-hidden="true">📦</span>
+            <span>
+              <span class="mode-name">聽故事壓縮四字</span>
+              <span class="mode-sub">聽教育部原典故，反向選出壓縮後的四字成語</span>
             </span>
           </button>
 
           <button id="start-disc-btn" class="mode-btn" type="button">
             <span class="mode-ico" aria-hidden="true">⚖️</span>
             <span>
-              <span class="mode-name">易混辨析 & 釋義快刷</span>
-              <span class="mode-sub">直攻近義辨識、易錯讀音與形音辨誤專區</span>
+              <span class="mode-name">易混辨析 & 形音</span>
+              <span class="mode-sub">直攻近義辨識 (353)、易錯讀音與形音辨誤 (208)</span>
             </span>
           </button>
 
@@ -185,7 +202,59 @@
       </section>
     </section>
 
-    <!-- ==================== 2. 語境挖空四選一 ==================== -->
+    <!-- ==================== 1.5 聽音解壓縮（Hash Key -> 典故翻牌） ==================== -->
+    <section id="view-unpack" class="view-panel" aria-label="聽音解壓縮翻牌學習">
+      <div class="quiz-header">
+        <button id="unpack-back-btn" class="btn btn-sm" type="button">← 回首頁</button>
+        <span class="quiz-progress-text" id="unpack-progress">1 / 15</span>
+        <button id="unpack-autospeak-btn" class="ctrl-pill is-on" type="button" title="進卡自動播放讀音">自動播音 開</button>
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill" id="unpack-bar" style="width: 0%"></div>
+      </div>
+
+      <div id="unpack-stage-wrap">
+        <div class="unpack-card">
+          <div class="stage-pill" id="unpack-tag">🔑 建立讀音 Hash Key · 聽音解壓縮</div>
+          <div id="unpack-hero-word" class="idiom-ruby unpack-ruby-hero"></div>
+          <div class="idiom-pinyin" id="unpack-pinyin" style="margin-left: 0;"></div>
+
+          <div class="unpack-front-actions" id="unpack-front-actions">
+            <button id="unpack-play-btn" class="play-orb" type="button" aria-label="播放成語讀音">🔊</button>
+            <p class="unpack-hash-hint">先聽讀音記住 Hash Key，再試著把這四個字「解壓縮」成典故畫面或意思！</p>
+            <button id="unpack-reveal-btn" class="btn btn-primary" type="button">🔓 解壓縮看典故與例句（Enter）</button>
+            <span class="kbd-hint">快捷鍵：Space 重聽讀音 · Enter 解壓縮 · 1/2/3 自評</span>
+          </div>
+
+          <div id="unpack-back-content" style="display: none;">
+            <div style="margin-top: 10px; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap;">
+              <button id="unpack-replay-word" class="btn btn-sm" type="button">🔊 重聽成語（Space）</button>
+              <button id="unpack-play-story" class="btn btn-sm" type="button">📖 朗讀典故</button>
+              <button id="unpack-play-ex" class="btn btn-sm" type="button">💬 播 Azure 例句</button>
+            </div>
+            <div id="unpack-layers" class="unpack-layers"></div>
+            <div class="unpack-rating-grid">
+              <button type="button" class="rate-btn hard" data-unpack-rate="1">
+                <span>1 · 😵 沒印象</span>
+                <small>加入錯題本 · 10 分鐘後重練</small>
+              </button>
+              <button type="button" class="rate-btn mid" data-unpack-rate="3">
+                <span>2 · 🤔 想了一下</span>
+                <small>短間隔複習 · 強化記憶</small>
+              </button>
+              <button type="button" class="rate-btn easy" data-unpack-rate="5">
+                <span>3 · ⚡ 秒解壓縮</span>
+                <small>已記住 Hash Key · 拉長間隔</small>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="summary-box" id="unpack-summary" style="display: none;"></div>
+    </section>
+
+    <!-- ==================== 2. 語境挖空四選一（支援讀句 / 盲聽例句） ==================== -->
     <section id="view-cloze" class="view-panel" aria-label="語境挖空四選一練習">
       <div class="quiz-header">
         <button id="cloze-back-btn" class="btn btn-sm" type="button">← 回首頁</button>
@@ -196,13 +265,25 @@
         <div class="progress-fill" id="cloze-bar" style="width: 0%"></div>
       </div>
 
+      <div class="scope-strip" id="cloze-mode-strip" role="tablist" aria-label="語境模式切換">
+        <button class="chip active" data-cloze-mode="read" type="button">📖 讀句挖空</button>
+        <button class="chip" data-cloze-mode="blind" type="button">🎧 盲聽例句識成語（Azure 真人）</button>
+      </div>
+
       <div id="cloze-stage-wrap">
         <div class="question-card">
           <div class="stage-pill" id="cloze-tag">語境挖空 · 原例句</div>
+          <div id="cloze-blind-box" class="blind-audio-box" style="display: none;">
+            <button id="cloze-blind-play-orb" class="play-orb" type="button" aria-label="播放 Azure 真人例句">🎧</button>
+            <p class="blind-audio-caption" id="cloze-blind-caption">點擊或按 Space 聆聽真人例句，選出聽到的成語</p>
+            <div style="margin-top: 10px;">
+              <button id="cloze-peek-btn" class="btn btn-sm" type="button">👁️ 偷看遮罩句提示</button>
+            </div>
+          </div>
           <p class="question-sentence" id="cloze-sentence"></p>
           <div class="question-tools">
             <button id="cloze-speak-btn" class="btn btn-sm" type="button">🔊 朗讀（Space）</button>
-            <span class="kbd-hint">快捷鍵：1–4 選答 · Space 朗讀 · Enter 下一題</span>
+            <span class="kbd-hint">快捷鍵：1–4 選答 · 點選項 🔊 試聽讀音 · Space 朗讀 · Enter 下一題</span>
           </div>
         </div>
 
@@ -213,7 +294,7 @@
       <div class="summary-box" id="cloze-summary" style="display: none;"></div>
     </section>
 
-    <!-- ==================== 3. 易混辨析 & 釋義快刷 ==================== -->
+    <!-- ==================== 3. 易混辨析 & 釋義快刷 & 故事壓縮 ==================== -->
     <section id="view-disc" class="view-panel" aria-label="易混辨析與釋義快刷">
       <div class="quiz-header">
         <button id="disc-back-btn" class="btn btn-sm" type="button">← 回首頁</button>
@@ -226,6 +307,7 @@
 
       <div class="scope-strip" id="disc-submode-strip" role="tablist" aria-label="辨析專區切換">
         <button class="chip active" data-disc-mode="auto" type="button">智慧出題</button>
+        <button class="chip" data-disc-mode="story" type="button">📦 聽故事壓縮四字</button>
         <button class="chip" data-disc-mode="disc" type="button">⚖️ 易混辨識專區 (353)</button>
         <button class="chip" data-disc-mode="xingyin" type="button">🔊 易錯形音專區 (208)</button>
         <button class="chip" data-disc-mode="meaning" type="button">📖 釋義快刷</button>
@@ -236,10 +318,13 @@
           <div class="stage-pill" id="disc-tag">釋義快刷</div>
           <div id="disc-spotlight" class="xy-spotlight" style="display: none;"></div>
           <p class="question-sentence" id="disc-prompt"></p>
+          <div id="disc-expand-wrap" style="margin-top: 8px; display: none;">
+            <button id="disc-expand-story" class="btn btn-sm" type="button">📜 展開完整典故線索</button>
+          </div>
           <p class="question-subhint" id="disc-subhint"></p>
           <div class="question-tools">
             <button id="disc-speak-btn" class="btn btn-sm" type="button">🔊 朗讀（Space）</button>
-            <span class="kbd-hint">快捷鍵：1–4 選答 · Space 朗讀 · Enter 下一題</span>
+            <span class="kbd-hint">快捷鍵：1–4 選答 · 點選項 🔊 試聽讀音 · Space 朗讀 · Enter 下一題</span>
           </div>
         </div>
 
@@ -368,6 +453,10 @@
     <button class="nav-item active" data-tab="home" type="button">
       <span class="nav-ico" aria-hidden="true">🏠</span>
       <span>首頁</span>
+    </button>
+    <button class="nav-item" data-tab="unpack" type="button">
+      <span class="nav-ico" aria-hidden="true">🔓</span>
+      <span>解壓</span>
     </button>
     <button class="nav-item" data-tab="cloze" type="button">
       <span class="nav-ico" aria-hidden="true">✍️</span>
