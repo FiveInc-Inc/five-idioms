@@ -68,11 +68,15 @@ export const TTS_PRONUNCIATION_FIXES = Object.freeze({
   正中下懷: "正仲下懷",
   日薄西山: "日博西山",
   臨深履薄: "臨深履博",
+  休戚相關: "休七香關",
+  休戚與共: "休七與共",
 });
 
 /** 單顆修正重錄後之 MP3 版本號（僅對修正過之詞目加 ?v=N 破除舊快取，其餘維持永久快取） */
 export const AUDIO_FILE_REVISIONS = Object.freeze({
+  "L1-0031": 2,
   "L1-0129": 2,
+  "L2-0098": 2,
   "L2-0135": 2,
   "L4-0215": 2,
   "L5-0053": 2,

@@ -14,6 +14,7 @@ test("applyTtsPronunciationFixes 正確導讀常見台灣審定破音字且不�
   assert.equal(applyTtsPronunciationFixes("他射箭技術高超，百發百中！"), "他射箭技術高超，百發百仲！");
   assert.equal(applyTtsPronunciationFixes("雀屏中選、正中下懷"), "雀屏仲選、正仲下懷");
   assert.equal(applyTtsPronunciationFixes("日薄西山、臨深履薄"), "日博西山、臨深履博");
+  assert.equal(applyTtsPronunciationFixes("休戚相關、休戚與共"), "休七香關、休七與共");
   assert.equal(applyTtsPronunciationFixes("他就像隻鐵公雞，一毛不拔。"), "他就像隻鐵公雞，一毛不拔。");
 });
 

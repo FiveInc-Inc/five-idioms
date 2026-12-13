@@ -1,25 +1,25 @@
 /* ==========================================================================
    五分典 FiveIdioms — 溫潤宣紙 × 松煙墨 × 硃砂印泥紅 設計系統
    支援三種高對比視覺主題：paper (日間宣紙) / dark (夜間護眼) / eink (電子紙)
-   字體：自託管 cwTeX-Q 楷體（SIL OFL 1.1，雙層 WOFF2 子集）
+   字體：自託管 隨峰體 Plus（The Peak Font Plus v1.002，SIL OFL 1.1，雙層 WOFF2 子集）
    ========================================================================== */
 
 @font-face {
-  font-family: "FiveIdiomsKaiCore";
-  src: url("../fonts/cwtex-kai-core.woff2") format("woff2");
+  font-family: "FiveIdiomsPeakCore";
+  src: url("../fonts/peakplus-core.woff2") format("woff2");
   font-style: normal;
   font-weight: 100 900;
   font-display: swap;
-  size-adjust: 108%;
+  size-adjust: 106%;
 }
 
 @font-face {
-  font-family: "FiveIdiomsKaiExt";
-  src: url("../fonts/cwtex-kai-ext.woff2") format("woff2");
+  font-family: "FiveIdiomsPeakExt";
+  src: url("../fonts/peakplus-ext.woff2") format("woff2");
   font-style: normal;
   font-weight: 100 900;
   font-display: swap;
-  size-adjust: 108%;
+  size-adjust: 106%;
 }
 
 :root,
@@ -55,8 +55,8 @@
   --radius-lg: 22px;
   --nav-height: 68px;
   --font-ui: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, -apple-system, sans-serif;
-  --font-sans: "FiveIdiomsKaiCore", "FiveIdiomsKaiExt", "BiauKai", "DFKai-SB", "標楷體", "Noto Sans TC", system-ui, sans-serif;
-  --font-serif: "FiveIdiomsKaiCore", "FiveIdiomsKaiExt", "BiauKai", "DFKai-SB", "標楷體", serif;
+  --font-sans: "FiveIdiomsPeakCore", "FiveIdiomsPeakExt", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --font-serif: "FiveIdiomsPeakCore", "FiveIdiomsPeakExt", "BiauKai", "DFKai-SB", serif;
   --font-mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
 }
 

@@ -52,8 +52,8 @@
 
 ---
 
-## 4. 中文字型授權（cwTeX-Q 楷體）
+## 4. 中文字型授權（隨峰體 Plus / The Peak Font Plus）
 
-- **字型來源**：cwTeX-Q Fonts（`cwTeXQKai-Medium.ttf`，由吳聰敏、吳聰慧及社群維護，原始專案：https://github.com/l10n-tw/cwtex-q-fonts 與 https://github.com/l10n-tw/cwtex-q-fonts-TTFs）
+- **字型來源**：隨峰體 Plus（`ThePeakFontPlus-Regular.ttf`，版本 v1.002，貢獻者：阿坤、Jeffrey Xuan、宇文滿月，技術處理：cjkFonts，官方頁面：https://cjkfonts.io/blog/ThePeakFontPlus）
 - **授權條款**：SIL Open Font License 1.1（OFL-1.1，允許開源與商業使用、子集化與自託管）
-- **子集化合規說明**：本專案依 OFL-1.1 保留字型名稱（Reserved Font Name）規範，將字型依站內字集壓縮為 `public/fonts/cwtex-kai-core.woff2` 與 `public/fonts/cwtex-kai-ext.woff2` 並更名為 `FiveIdiomsKaiSubset`，完整保留原作者版權聲明。
+- **子集化合規說明**：本專案依 OFL-1.1 規範將字型依站內字集壓縮為 `public/fonts/peakplus-core.woff2` 與 `public/fonts/peakplus-ext.woff2` 並更名為 `FiveIdiomsPeakSubset`，完整保留原作者與 cjkFonts 版權聲明。
