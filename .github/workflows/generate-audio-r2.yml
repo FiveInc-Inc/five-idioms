@@ -16,6 +16,10 @@ on:
         description: "要合成的級別（以空白分隔，例如 '1' 或 '1 2 3 4 5 6'）"
         required: true
         default: "1"
+      only_ids:
+        description: "選填：僅覆蓋重合成指定成語 ID（空白分隔，例如 'L2-0135 L4-0215 L5-0053'）"
+        required: false
+        default: ""
       concurrency:
         description: "Azure Speech 並行數（F0 免費層建議 4 以避免 429）"
         required: false
@@ -68,6 +72,7 @@ jobs:
           AZURE_SPEECH_REGION: ${{ secrets.AZURE_SPEECH_REGION }}
           VOICES_IN: ${{ inputs.voices }}
           LEVELS_IN: ${{ inputs.levels }}
+          ONLY_IDS_IN: ${{ inputs.only_ids }}
           CONCURRENCY_IN: ${{ inputs.concurrency }}
         run: |
           if [ "$VOICES_IN" = "both" ]; then
@@ -75,25 +80,43 @@ jobs:
           else
             VOICE_ARGS="$VOICES_IN"
           fi
-          # shellcheck disable=SC2086
-          python3 scripts/generate_audio.py \
-            --provider azure \
-            --voices $VOICE_ARGS \
-            --levels $LEVELS_IN \
-            --out-dir /tmp/fiveidioms_audio \
-            --skip-keys-file /tmp/r2_existing_keys.txt \
-            --concurrency "$CONCURRENCY_IN"
+          if [ -n "$ONLY_IDS_IN" ]; then
+            # shellcheck disable=SC2086
+            python3 scripts/generate_audio.py \
+              --provider azure \
+              --voices $VOICE_ARGS \
+              --levels $LEVELS_IN \
+              --only-ids $ONLY_IDS_IN \
+              --out-dir /tmp/fiveidioms_audio \
+              --concurrency "$CONCURRENCY_IN"
+          else
+            # shellcheck disable=SC2086
+            python3 scripts/generate_audio.py \
+              --provider azure \
+              --voices $VOICE_ARGS \
+              --levels $LEVELS_IN \
+              --out-dir /tmp/fiveidioms_audio \
+              --skip-keys-file /tmp/r2_existing_keys.txt \
+              --concurrency "$CONCURRENCY_IN"
+          fi
 
       - name: Upload MP3s & merged manifest.json to R2 (five-idioms-audio)
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ONLY_IDS_IN: ${{ inputs.only_ids }}
         run: |
+          FORCE_FLAG=""
+          if [ -n "$ONLY_IDS_IN" ]; then
+            FORCE_FLAG="--force"
+          fi
+          # shellcheck disable=SC2086
           python3 scripts/upload_r2_api.py \
             --audio-dir /tmp/fiveidioms_audio \
             --bucket five-idioms-audio \
             --workers 6 \
-            --max-rps 3.5
+            --max-rps 3.5 \
+            $FORCE_FLAG
 
       - name: Verify live audio endpoints on five-idioms.fiveinc.studio
         env:

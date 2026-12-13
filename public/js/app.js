@@ -1919,6 +1919,7 @@ async function init() {
     $("#audio-engine-badge").textContent = audio.getEngineLabel(1);
     updateScreenBadge();
   };
+  audio.onSilentHint = (msg) => showToast(msg);
 
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("sw.js").catch(() => {});

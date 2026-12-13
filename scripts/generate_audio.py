@@ -80,6 +80,9 @@ TTS_PRONUNCIATION_FIXES = {
     "差強人意": "插強人意",
     "屏氣凝神": "餅氣凝神",
     "重蹈覆轍": "蟲蹈覆轍",
+    "百發百中": "百發百仲",
+    "雀屏中選": "雀屏仲選",
+    "正中下懷": "正仲下懷",
 }
 
 
@@ -204,8 +207,12 @@ async def run_batch(args: argparse.Namespace) -> None:
         except Exception:
             pass
 
+    only_ids: set[str] = {x.strip() for x in (getattr(args, "only_ids", None) or []) if x.strip()}
+    if only_ids:
+        print(f"指定單點重合成模式：{sorted(only_ids)}（將忽略 R2 既有略過並覆蓋重錄）", flush=True)
+
     skip_keys: set[str] = set()
-    if getattr(args, "skip_keys_file", ""):
+    if not only_ids and getattr(args, "skip_keys_file", ""):
         p = Path(args.skip_keys_file)
         if p.exists():
             skip_keys = {ln.strip() for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip()}
@@ -218,25 +225,35 @@ async def run_batch(args: argparse.Namespace) -> None:
         for lvl in args.levels:
             t0 = time.time()
             items = json.loads((data_dir / f"level-{lvl}.json").read_text(encoding="utf-8"))
-            if args.limit > 0:
+            if only_ids:
+                items = [it for it in items if it["id"] in only_ids]
+                if not items:
+                    continue
+            elif args.limit > 0:
                 items = items[: args.limit]
 
             jobs: list[tuple[str, Path]] = []
             skipped_remote = 0
             for item in items:
                 rel_w = f"{voice_key}/{item['id']}.mp3"
+                p_w = out_dir / rel_w
+                if only_ids and p_w.exists():
+                    p_w.unlink()
                 if rel_w in skip_keys:
                     skipped_remote += 1
                 else:
-                    jobs.append((item["w"], out_dir / rel_w))
+                    jobs.append((item["w"], p_w))
                 ex_idx = item.get("exIdx", -1)
                 exs = item.get("exs", [])
                 if ex_idx >= 0 and ex_idx < len(exs):
                     rel_ex = f"{voice_key}/{item['id']}_ex.mp3"
+                    p_ex = out_dir / rel_ex
+                    if only_ids and p_ex.exists():
+                        p_ex.unlink()
                     if rel_ex in skip_keys:
                         skipped_remote += 1
                     else:
-                        jobs.append((exs[ex_idx], out_dir / rel_ex))
+                        jobs.append((exs[ex_idx], p_ex))
 
             print(
                 f"[{args.provider} | {voice_key} / {voice_name}] Level {lvl}: 需合成 {len(jobs)} 檔（已存在 R2 略過 {skipped_remote} 檔）...",
@@ -289,7 +306,7 @@ async def run_batch(args: argparse.Namespace) -> None:
             if sample_errors:
                 print(f"  範例錯誤：{sample_errors}", file=sys.stderr, flush=True)
             total_failed += failed
-            if failed == 0 and args.limit == 0:
+            if failed == 0 and args.limit == 0 and not only_ids:
                 avail_levels.add(lvl)
 
         manifest["available"][voice_key] = sorted(avail_levels)
@@ -312,6 +329,7 @@ def main() -> None:
     parser.add_argument("--base-url", default="")
     parser.add_argument("--concurrency", type=int, default=8)
     parser.add_argument("--limit", type=int, default=0, help="僅測試前 N 條（0 代表全部）")
+    parser.add_argument("--only-ids", nargs="*", default=[], help="僅重合成指定成語 ID（例如 L2-0135 L4-0215）")
     parser.add_argument("--skip-keys-file", default="", help="R2 既有檔案清單路徑（略過已存在者）")
     args = parser.parse_args()
     asyncio.run(run_batch(args))

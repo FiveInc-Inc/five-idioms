@@ -63,6 +63,16 @@ export const TTS_PRONUNCIATION_FIXES = Object.freeze({
   差強人意: "插強人意",
   屏氣凝神: "餅氣凝神",
   重蹈覆轍: "蟲蹈覆轍",
+  百發百中: "百發百仲",
+  雀屏中選: "雀屏仲選",
+  正中下懷: "正仲下懷",
+});
+
+/** 單顆修正重錄後之 MP3 版本號（僅對修正過之詞目加 ?v=N 破除舊快取，其餘維持永久快取） */
+export const AUDIO_FILE_REVISIONS = Object.freeze({
+  "L2-0135": 2,
+  "L4-0215": 2,
+  "L5-0053": 2,
 });
 
 /** 僅用於送入 TTS 語音合成引擎的破音字導讀轉換（絕不修改畫面顯示文字） */
@@ -75,6 +85,50 @@ export function applyTtsPronunciationFixes(text = "") {
     }
   }
   return out;
+}
+
+/** 將長文本依中文標點切分為 <= maxLen 字短句，避免 Chrome / Safari Web Speech 長文靜音截斷 */
+export function splitSpeechChunks(text = "", maxLen = 85) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (!clean) return [];
+  if (clean.length <= maxLen) return [clean];
+
+  const rawSentences = clean.match(/[^。！？；\n]+[。！？；\n]?/g) || [clean];
+  const chunks = [];
+  let buf = "";
+
+  const pushPiece = (piece) => {
+    const p = piece.trim();
+    if (!p) return;
+    if (p.length <= maxLen) {
+      if (buf && buf.length + p.length > maxLen) {
+        chunks.push(buf);
+        buf = p;
+      } else {
+        buf += p;
+      }
+      return;
+    }
+    const subParts = p.match(/[^，、；：]+[，、；：]?/g) || [p];
+    for (const sp of subParts) {
+      const s = sp.trim();
+      if (!s) continue;
+      if (buf && buf.length + s.length > maxLen) {
+        chunks.push(buf);
+        buf = s;
+      } else {
+        buf += s;
+      }
+      while (buf.length > maxLen) {
+        chunks.push(buf.slice(0, maxLen));
+        buf = buf.slice(maxLen);
+      }
+    }
+  };
+
+  for (const s of rawSentences) pushPiece(s);
+  if (buf) chunks.push(buf);
+  return chunks;
 }
 
 function detectSafari() {
@@ -99,6 +153,7 @@ export class AudioEngine {
     this._activeUtterance = null;
     this._unlocked = false;
     this._safeDefaultVoiceMode = false;
+    this._silentHintShown = false;
     this._blobCache = new Map();
     this._activeStallTimer = null;
     this.isSafari = detectSafari();
@@ -106,6 +161,7 @@ export class AudioEngine {
     this.speakSeq = 0;
     this.onStateChange = null;
     this.onManifestLoaded = null;
+    this.onSilentHint = null;
 
     this._initVoices();
     this._loadManifest();
@@ -141,9 +197,11 @@ export class AudioEngine {
     }
   }
 
-  _audioUrl(relPath) {
+  _audioUrl(relPath, itemId = "") {
     const base = (this.audioManifest?.baseUrl || "").replace(/\/+$/, "");
-    return base ? `${base}/${relPath}` : `audio/${relPath}`;
+    const raw = base ? `${base}/${relPath}` : `audio/${relPath}`;
+    const rev = itemId ? AUDIO_FILE_REVISIONS[itemId] : 0;
+    return rev ? `${raw}?v=${rev}` : raw;
   }
 
   async _fetchAudioBlobWithDiskCache(url) {
@@ -221,9 +279,9 @@ export class AudioEngine {
 
   prefetchIdiom(item) {
     if (!item || !this.hasPrebuiltAudio(item.l)) return;
-    this.prefetchUrl(this._audioUrl(`${this.voice}/${item.id}.mp3`));
+    this.prefetchUrl(this._audioUrl(`${this.voice}/${item.id}.mp3`, item.id));
     if (item.exIdx >= 0 && item.exs?.[item.exIdx]) {
-      this.prefetchUrl(this._audioUrl(`${this.voice}/${item.id}_ex.mp3`));
+      this.prefetchUrl(this._audioUrl(`${this.voice}/${item.id}_ex.mp3`, item.id));
     }
   }
 
@@ -288,25 +346,41 @@ export class AudioEngine {
   }
 
   _pickZhTwVoice() {
+    // iOS (Safari / Chrome on iOS) 指定 voice 物件極易靜音，僅靠 utter.lang = "zh-TW" 最穩定
+    if (this._safeDefaultVoiceMode || this.isIOS) return null;
+    if ((!this.voices || this.voices.length === 0) && typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        this.voices = window.speechSynthesis.getVoices() || [];
+      } catch {
+        this.voices = [];
+      }
+    }
     if (!this.voices || this.voices.length === 0) return null;
+
     const twVoices = this.voices.filter((v) => /^zh[-_]TW/i.test(v.lang || ""));
     const pool = twVoices.length > 0 ? twVoices : this.voices.filter((v) => /^zh/i.test(v.lang || ""));
     if (pool.length === 0) return null;
 
     const preferFemale = this.voice !== "yunjhe";
     const nameMatchers = preferFemale
-      ? [/HsiaoChen|Meijia|Mei-Jia|Google 國語|Yaoyao|Female/i]
-      : [/YunJhe|Kangkang|Sin-ji|Male/i];
+      ? [/HsiaoChen|Meijia|Mei-Jia|Yating|Hanhan|Google 國語|Yaoyao|Female/i]
+      : [/YunJhe|Zhiwei|Kangkang|Male/i];
 
     for (const re of nameMatchers) {
       const hit = pool.find((v) => re.test(v.name || ""));
       if (hit) return hit;
     }
     const localHit = pool.find((v) => v.localService);
-    return localHit || pool[0];
+    return localHit || pool.find((v) => v.default) || pool[0];
   }
 
   _playMp3(url, seq, playbackRate = this.rate) {
+    const cached = this._blobCache.get(url);
+    const playUrl = cached?.blobUrl || url;
+    if (!cached) {
+      this.prefetchUrl(url);
+    }
+
     return new Promise((resolve, reject) => {
       if (seq !== this.speakSeq || typeof Audio === "undefined") {
         resolve(false);
@@ -315,8 +389,25 @@ export class AudioEngine {
       const audio = this.activeAudio || new Audio();
       this.activeAudio = audio;
       audio.preload = "auto";
-      audio.src = url;
-      audio.playbackRate = Math.max(0.6, Math.min(1.5, playbackRate));
+      audio.playsInline = true;
+      audio.onended = null;
+      audio.onerror = null;
+      try {
+        audio.pause();
+      } catch {
+        // ignore
+      }
+      const clampedRate = Math.max(0.6, Math.min(1.5, playbackRate));
+      if (playUrl.startsWith("blob:") && audio.src === playUrl && audio.readyState >= 2) {
+        try {
+          audio.currentTime = 0;
+        } catch {
+          audio.src = playUrl;
+        }
+      } else {
+        audio.src = playUrl;
+      }
+      audio.playbackRate = clampedRate;
 
       const cleanup = () => {
         audio.onended = null;
@@ -344,119 +435,181 @@ export class AudioEngine {
     });
   }
 
-  speakText(rawText, { rate = this.rate, interrupt = true } = {}) {
+  _speakChunk(chunkText, { rate, seq, useDefaultVoice = false }) {
+    if (seq !== this.speakSeq || typeof window === "undefined" || !("speechSynthesis" in window)) {
+      return Promise.resolve(false);
+    }
+
+    const synth = window.speechSynthesis;
+    return new Promise((resolve) => {
+      if (seq !== this.speakSeq) return resolve(false);
+
+      const utter = new SpeechSynthesisUtterance(chunkText);
+      utter.lang = "zh-TW";
+      utter.rate = Math.max(0.6, Math.min(1.5, rate));
+      utter.pitch = 1;
+      utter.volume = 1;
+
+      const picked = useDefaultVoice || this._safeDefaultVoiceMode ? null : this._pickZhTwVoice();
+      if (picked) utter.voice = picked;
+      this._activeUtterance = utter;
+
+      let started = false;
+      let settled = false;
+      let guardTimer = null;
+
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(this._activeStallTimer);
+        this._activeStallTimer = null;
+        clearTimeout(guardTimer);
+        if (seq === this.speakSeq) {
+          this._activeUtterance = null;
+          this.onStateChange?.(false);
+        }
+        resolve(ok && seq === this.speakSeq);
+      };
+
+      const retryWithDefaultVoice = () => {
+        if (settled || seq !== this.speakSeq) return;
+        settled = true;
+        clearTimeout(this._activeStallTimer);
+        this._activeStallTimer = null;
+        clearTimeout(guardTimer);
+        this._safeDefaultVoiceMode = true;
+        try {
+          if (synth.speaking || synth.pending) synth.cancel();
+        } catch {
+          // ignore
+        }
+        setTimeout(() => {
+          this._speakChunk(chunkText, { rate, seq, useDefaultVoice: true }).then(resolve);
+        }, 45);
+      };
+
+      utter.onstart = () => {
+        started = true;
+        clearTimeout(this._activeStallTimer);
+        this._activeStallTimer = null;
+        if (seq === this.speakSeq) this.onStateChange?.(true);
+      };
+      utter.onend = () => finish(true);
+      utter.onerror = (ev) => {
+        const errCode = ev?.error || "";
+        if (errCode === "canceled" || errCode === "interrupted") {
+          finish(false);
+          return;
+        }
+        if (picked && !useDefaultVoice) {
+          retryWithDefaultVoice();
+          return;
+        }
+        if (!this._silentHintShown) {
+          this._silentHintShown = true;
+          this.onSilentHint?.("此瀏覽器目前無系統台灣國語語音，建議改用「聽音解壓縮／盲聽例句」或選項 🔊 播放 Azure 真人音檔。");
+        }
+        finish(false);
+      };
+
+      // 全瀏覽器通用卡頓偵測：指定 voice 750ms 未開講自動降級為系統預設聲線重試
+      this._activeStallTimer = setTimeout(() => {
+        if (started || settled || seq !== this.speakSeq) return;
+        if (picked && !useDefaultVoice) {
+          retryWithDefaultVoice();
+          return;
+        }
+        if (!this._silentHintShown) {
+          this._silentHintShown = true;
+          this.onSilentHint?.("瀏覽器尚未發出系統朗讀聲，請確認未靜音或改用選項 🔊（Azure 真人 MP3）。");
+        }
+      }, picked && !useDefaultVoice ? 750 : 1400);
+
+      const guardMs = Math.max(5000, Math.min(20000, chunkText.length * 260));
+      guardTimer = setTimeout(() => finish(true), guardMs);
+
+      try {
+        synth.resume?.();
+        synth.speak(utter);
+      } catch {
+        if (picked && !useDefaultVoice) {
+          retryWithDefaultVoice();
+        } else {
+          finish(false);
+        }
+      }
+    });
+  }
+
+  async speakText(rawText, { rate = this.rate, interrupt = true } = {}) {
     const text = applyTtsPronunciationFixes(rawText);
-    if (!text) return Promise.resolve(false);
+    if (!text) return false;
+
+    let hadActiveSpeech = false;
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        hadActiveSpeech = Boolean(window.speechSynthesis.speaking || window.speechSynthesis.pending);
+      } catch {
+        hadActiveSpeech = false;
+      }
+    }
 
     if (interrupt) this.stop();
     const seq = this.speakSeq;
 
     if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-      return Promise.resolve(false);
+      return false;
     }
 
-    return new Promise((resolve) => {
-      if (seq !== this.speakSeq) {
-        resolve(false);
-        return;
-      }
+    // 若剛剛有強制 cancel 正在唸的語音，稍等 45ms 避免 Chrome / Safari 把新 utterance 一併吞掉
+    if (interrupt && hadActiveSpeech) {
+      await new Promise((r) => setTimeout(r, 45));
+      if (seq !== this.speakSeq) return false;
+    }
 
-      const synth = window.speechSynthesis;
-      const runUtterance = (useDefaultVoice) => {
-        const utter = new SpeechSynthesisUtterance(text);
-        utter.lang = "zh-TW";
-        utter.rate = Math.max(0.6, Math.min(1.5, rate));
-        if (!useDefaultVoice && !this._safeDefaultVoiceMode) {
-          const picked = this._pickZhTwVoice();
-          if (picked) utter.voice = picked;
-        }
-        this._activeUtterance = utter;
-
-        let started = false;
-        let settled = false;
-        const finish = (ok) => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(this._activeStallTimer);
-          this._activeStallTimer = null;
-          if (seq === this.speakSeq) {
-            this._activeUtterance = null;
-            this.onStateChange?.(false);
-          }
-          resolve(ok);
-        };
-
-        utter.onstart = () => {
-          started = true;
-          clearTimeout(this._activeStallTimer);
-          if (seq === this.speakSeq) this.onStateChange?.(true);
-        };
-        utter.onend = () => finish(true);
-        utter.onerror = () => finish(false);
-
-        if (this.isSafari && !useDefaultVoice && !this._safeDefaultVoiceMode) {
-          this._activeStallTimer = setTimeout(() => {
-            if (!started && seq === this.speakSeq && !settled) {
-              this._safeDefaultVoiceMode = true;
-              try {
-                if (synth.speaking || synth.pending) synth.cancel();
-              } catch {
-                // ignore
-              }
-              runUtterance(true);
-            }
-          }, 800);
-        }
-
-        try {
-          synth.speak(utter);
-        } catch {
-          finish(false);
-        }
-      };
-
-      runUtterance(false);
-    });
+    const chunks = splitSpeechChunks(text, 85);
+    let anyOk = false;
+    for (const chunk of chunks) {
+      if (seq !== this.speakSeq) return false;
+      const ok = await this._speakChunk(chunk, { rate, seq });
+      if (ok) anyOk = true;
+      else break;
+    }
+    return anyOk;
   }
 
-  /** 朗讀成語詞目（優先 R2 MP3，失敗或無檔時自動退回 zh-TW Web Speech） */
-  async speakIdiom(item, { rate = this.rate, interrupt = true } = {}) {
-    if (!item) return false;
+  /** 朗讀成語詞目（優先 R2 MP3，保持同步呼叫符合 iOS user gesture，失敗時退回 zh-TW Web Speech） */
+  speakIdiom(item, { rate = this.rate, interrupt = true } = {}) {
+    if (!item) return Promise.resolve(false);
     if (interrupt) this.stop();
     const seq = this.speakSeq;
 
     if (this.hasPrebuiltAudio(item.l)) {
-      const url = this._audioUrl(`${this.voice}/${item.id}.mp3`);
-      try {
-        const src = await this.prefetchUrl(url);
+      const url = this._audioUrl(`${this.voice}/${item.id}.mp3`, item.id);
+      return this._playMp3(url, seq, rate).catch(() => {
         if (seq !== this.speakSeq) return false;
-        return await this._playMp3(src, seq, rate);
-      } catch {
-        if (seq !== this.speakSeq) return false;
-      }
+        return this.speakText(item.w, { rate, interrupt: false });
+      });
     }
     return this.speakText(item.w, { rate, interrupt: false });
   }
 
   /** 朗讀首選例句（優先 R2 MP3，否則退回 zh-TW Web Speech） */
-  async speakExample(item, sentenceOverride = "", { rate = this.rate, interrupt = true } = {}) {
-    if (!item) return false;
+  speakExample(item, sentenceOverride = "", { rate = this.rate, interrupt = true } = {}) {
+    if (!item) return Promise.resolve(false);
     if (interrupt) this.stop();
     const seq = this.speakSeq;
 
     const sentence = sentenceOverride || (item.exIdx >= 0 ? item.exs?.[item.exIdx] : item.exs?.[0]) || "";
-    if (!sentence) return false;
+    if (!sentence) return Promise.resolve(false);
 
     const isDefaultEx = !sentenceOverride || sentenceOverride === item.exs?.[item.exIdx];
     if (isDefaultEx && this.hasPrebuiltAudio(item.l)) {
-      const url = this._audioUrl(`${this.voice}/${item.id}_ex.mp3`);
-      try {
-        const src = await this.prefetchUrl(url);
+      const url = this._audioUrl(`${this.voice}/${item.id}_ex.mp3`, item.id);
+      return this._playMp3(url, seq, rate).catch(() => {
         if (seq !== this.speakSeq) return false;
-        return await this._playMp3(src, seq, rate);
-      } catch {
-        if (seq !== this.speakSeq) return false;
-      }
+        return this.speakText(sentence, { rate, interrupt: false });
+      });
     }
     return this.speakText(sentence, { rate, interrupt: false });
   }
