@@ -59,12 +59,19 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+const REVIEWER_KEY = "fiveidioms_audio_reviewer_v1";
+
 const store = new DataStore();
 let allItems = [];
 let filteredItems = [];
 let page = 0;
 let activeId = "";
-let auditMap = loadAuditMap(); // { [id]: { status: "ok" | "flag", note: string, updatedAt: string } }
+let auditMap = loadAuditMap(); // { [id]: { status: "ok" | "doubt" | "flag", note: string, reviewer?: string, updatedAt: string } }
+
+// 多人分組狀態（純本機安全模式，不互相覆蓋）
+let activePart = 0; // 1-based 分組編號，0 代表不分組顯示整個 scope
+let activeParts = 0;
+let groupModalMode = "poly8";
 
 let currentAudio = null;
 let playSeq = 0;
@@ -77,7 +84,25 @@ function showToast(msg) {
   el.textContent = msg;
   el.classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("show"), 2400);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+}
+
+function getReviewerName() {
+  try {
+    return ($("#audit-reviewer")?.value || localStorage.getItem(REVIEWER_KEY) || "").trim().slice(0, 24);
+  } catch {
+    return "";
+  }
+}
+
+function setReviewerName(val) {
+  const clean = String(val || "").trim().slice(0, 24);
+  try {
+    if (clean) localStorage.setItem(REVIEWER_KEY, clean);
+    else localStorage.removeItem(REVIEWER_KEY);
+  } catch {
+    // ignore
+  }
 }
 
 function loadAuditMap() {
@@ -288,17 +313,111 @@ function highlightIdiomInExample(ex = "", w = "") {
 
 function updateKpis() {
   let okCount = 0;
+  let doubtCount = 0;
   let flagCount = 0;
   for (const item of allItems) {
     const rec = auditMap[item.id];
     if (rec?.status === "ok") okCount += 1;
+    else if (rec?.status === "doubt") doubtCount += 1;
     else if (rec?.status === "flag") flagCount += 1;
   }
-  const todoCount = Math.max(0, allItems.length - okCount - flagCount);
+  const todoCount = Math.max(0, allItems.length - okCount - doubtCount - flagCount);
   $("#kpi-filtered").textContent = `${filteredItems.length} / ${allItems.length}`;
   $("#kpi-ok").textContent = String(okCount);
+  const doubtEl = $("#kpi-doubt");
+  if (doubtEl) doubtEl.textContent = String(doubtCount);
   $("#kpi-flag").textContent = String(flagCount);
   $("#kpi-todo").textContent = String(todoCount);
+}
+
+const SCOPE_TITLES = {
+  polyphone: "高風險破音字",
+  xingyin: "教育部形音辨誤",
+  fixed: "已加導讀修正表",
+  all: "全庫 6 級",
+  1: "Level 1（會考基礎）",
+  2: "Level 2（會考高頻）",
+  3: "Level 3（學測核心）",
+  4: "Level 4（學測進階）",
+  5: "Level 5（文言典故）",
+  6: "Level 6（深廣寫作）",
+};
+
+function getScopeItems(scope) {
+  return allItems.filter((item) => {
+    if (scope === "polyphone") return hasPolyphone(item);
+    if (scope === "xingyin") return Boolean(item.flags?.hasXingYin);
+    if (scope === "fixed") return getAppliedFix(item).length > 0;
+    if (/^[1-6]$/.test(scope)) return item.l === Number(scope);
+    return true;
+  });
+}
+
+function slicePart(items, part, parts) {
+  if (!part || !parts || parts <= 1 || part < 1 || part > parts) {
+    return { items, startIdx: 0, endIdx: items.length };
+  }
+  const startIdx = Math.floor(((part - 1) * items.length) / parts);
+  const endIdx = Math.floor((part * items.length) / parts);
+  return { items: items.slice(startIdx, endIdx), startIdx, endIdx };
+}
+
+function renderGroupBanner(scope, partInfo) {
+  const banner = $("#audit-group-banner");
+  if (!banner) return;
+  if (!activePart || !activeParts || activeParts <= 1) {
+    banner.style.display = "none";
+    return;
+  }
+  const items = partInfo.items;
+  const firstId = items[0]?.id || "";
+  const lastId = items[items.length - 1]?.id || "";
+  let ok = 0;
+  let doubt = 0;
+  let flag = 0;
+  for (const it of items) {
+    const st = auditMap[it.id]?.status;
+    if (st === "ok") ok += 1;
+    else if (st === "doubt") doubt += 1;
+    else if (st === "flag") flag += 1;
+  }
+  const scopeLabel = SCOPE_TITLES[scope] || scope;
+  banner.style.display = "flex";
+  banner.innerHTML = `
+    <div>
+      <strong>🎯 目前分組任務：${esc(scopeLabel)} 第 ${activePart} / ${activeParts} 組</strong>
+      <span style="margin-left:8px;color:var(--ink-secondary);">本組共 ${items.length} 條（${esc(firstId)} ～ ${esc(lastId)}）｜本機進度 ✅ ${ok} · ❓ ${doubt} · 🚩 ${flag}</span>
+    </div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+      <button type="button" class="btn btn-sm" id="banner-switch-group">👥 切換其他組</button>
+      <button type="button" class="btn btn-sm" id="banner-clear-part">看全部條目</button>
+    </div>
+  `;
+  $("#banner-switch-group")?.addEventListener("click", () => openGroupModal());
+  $("#banner-clear-part")?.addEventListener("click", () => {
+    activePart = 0;
+    activeParts = 0;
+    syncUrlParams();
+    applyFilter({ resetPage: true });
+  });
+}
+
+function syncUrlParams() {
+  try {
+    const url = new URL(window.location.href);
+    const scope = $("#audit-scope").value;
+    url.searchParams.set("scope", scope);
+    if (activePart > 0 && activeParts > 1) {
+      url.searchParams.set("part", String(activePart));
+      url.searchParams.set("parts", String(activeParts));
+    } else {
+      url.searchParams.delete("part");
+      url.searchParams.delete("parts");
+    }
+    window.history.replaceState({}, "", url.toString());
+  } catch {
+    // ignore
+  }
 }
 
 function applyFilter({ resetPage = true } = {}) {
@@ -306,19 +425,19 @@ function applyFilter({ resetPage = true } = {}) {
   const statusFilter = $("#audit-status").value;
   const q = ($("#audit-search").value || "").trim().toLowerCase();
 
-  filteredItems = allItems.filter((item) => {
-    if (scope === "polyphone" && !hasPolyphone(item)) return false;
-    if (scope === "xingyin" && !item.flags?.hasXingYin) return false;
-    if (scope === "fixed" && getAppliedFix(item).length === 0) return false;
-    if (/^[1-6]$/.test(scope) && item.l !== Number(scope)) return false;
+  const scopePool = getScopeItems(scope);
+  const partInfo = slicePart(scopePool, activePart, activeParts);
+  renderGroupBanner(scope, partInfo);
 
+  filteredItems = partInfo.items.filter((item) => {
     const st = auditMap[item.id]?.status || "todo";
     if (statusFilter !== "all" && st !== statusFilter) return false;
 
     if (q) {
       const ex = item.exIdx >= 0 ? item.exs?.[item.exIdx] || "" : "";
       const note = auditMap[item.id]?.note || "";
-      const hay = `${item.id} ${item.w} ${item.zy} ${item.zyPrimary} ${item.py} ${ex} ${note}`.toLowerCase();
+      const rev = auditMap[item.id]?.reviewer || "";
+      const hay = `${item.id} ${item.w} ${item.zy} ${item.zyPrimary} ${item.py} ${ex} ${note} ${rev}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -361,6 +480,7 @@ function setActiveRow(id, { scroll = false } = {}) {
 }
 
 function setStatus(id, status, { focusNote = false, advanceOnOk = false } = {}) {
+  const reviewer = getReviewerName();
   if (!status) {
     delete auditMap[id];
   } else {
@@ -368,11 +488,16 @@ function setStatus(id, status, { focusNote = false, advanceOnOk = false } = {}) 
     auditMap[id] = {
       status,
       note: prev.note || "",
+      reviewer: reviewer || prev.reviewer || "",
       updatedAt: new Date().toISOString(),
     };
   }
   saveAuditMap();
   updateKpis();
+  if (activePart > 0 && activeParts > 1) {
+    const scope = $("#audit-scope").value;
+    renderGroupBanner(scope, slicePart(getScopeItems(scope), activePart, activeParts));
+  }
 
   const statusFilter = $("#audit-status").value;
   if (statusFilter !== "all") {
@@ -399,12 +524,14 @@ function updateSingleRowDom(id) {
   if (!row) return;
   const rec = auditMap[id] || {};
   row.classList.toggle("status-ok", rec.status === "ok");
+  row.classList.toggle("status-doubt", rec.status === "doubt");
   row.classList.toggle("status-flag", rec.status === "flag");
   row.querySelector('[data-mark="ok"]')?.classList.toggle("active", rec.status === "ok");
+  row.querySelector('[data-mark="doubt"]')?.classList.toggle("active", rec.status === "doubt");
   row.querySelector('[data-mark="flag"]')?.classList.toggle("active", rec.status === "flag");
   const noteWrap = row.querySelector("[data-note-wrap]");
   if (noteWrap) {
-    noteWrap.style.display = rec.status === "flag" || rec.note ? "flex" : "none";
+    noteWrap.style.display = rec.status === "flag" || rec.status === "doubt" || rec.note ? "flex" : "none";
   }
 }
 
@@ -452,6 +579,7 @@ function renderList() {
         "audit-row",
         item.id === activeId ? "is-active" : "",
         rec.status === "ok" ? "status-ok" : "",
+        rec.status === "doubt" ? "status-doubt" : "",
         rec.status === "flag" ? "status-flag" : "",
       ]
         .filter(Boolean)
@@ -484,18 +612,19 @@ function renderList() {
 
             <div class="audit-mark-group">
               <button type="button" class="mark-btn ok ${rec.status === "ok" ? "active" : ""}" data-mark="ok" data-mark-id="${esc(item.id)}">✅ OK</button>
+              <button type="button" class="mark-btn doubt ${rec.status === "doubt" ? "active" : ""}" data-mark="doubt" data-mark-id="${esc(item.id)}">❓ 有疑慮</button>
               <button type="button" class="mark-btn flag ${rec.status === "flag" ? "active" : ""}" data-mark="flag" data-mark-id="${esc(item.id)}">🚩 錯音</button>
               <button type="button" class="mark-btn" data-mark="clear" data-mark-id="${esc(item.id)}" title="清除標記">↺</button>
             </div>
           </div>
 
-          <div class="audit-note-wrap" data-note-wrap style="display: ${rec.status === "flag" || rec.note ? "flex" : "none"};">
+          <div class="audit-note-wrap" data-note-wrap style="display: ${rec.status === "flag" || rec.status === "doubt" || rec.note ? "flex" : "none"};">
             <input
               type="text"
               class="audit-note-input"
               data-note-id="${esc(item.id)}"
               value="${esc(rec.note || "")}"
-              placeholder="填寫錯音說明或建議同音字（例如：中要四聲 → 百發百仲，或：僅男例句念錯）"
+              placeholder="填寫疑慮或錯音說明（例如：僅男詞念錯、中要四聲、捲舌偏輕…）"
             />
           </div>
         </article>
@@ -539,6 +668,7 @@ function renderList() {
       setActiveRow(id);
       if (act === "clear") setStatus(id, "");
       else if (act === "flag") setStatus(id, "flag", { focusNote: true });
+      else if (act === "doubt") setStatus(id, "doubt", { focusNote: true });
       else setStatus(id, "ok");
     });
   });
@@ -546,10 +676,11 @@ function renderList() {
   listEl.querySelectorAll(".audit-note-input").forEach((inp) => {
     inp.addEventListener("input", () => {
       const id = inp.dataset.noteId;
-      const prev = auditMap[id] || { status: "flag" };
+      const prev = auditMap[id] || { status: "doubt" };
       auditMap[id] = {
-        status: prev.status || "flag",
+        status: prev.status || "doubt",
         note: inp.value,
+        reviewer: getReviewerName() || prev.reviewer || "",
         updatedAt: new Date().toISOString(),
       };
       saveAuditMap();
@@ -582,16 +713,154 @@ function renderList() {
   });
 }
 
-function buildFlaggedReport() {
-  const flagged = allItems
-    .filter((item) => auditMap[item.id]?.status === "flag")
-    .map((item) => ({
+function buildReportItems() {
+  const scope = $("#audit-scope")?.value || "all";
+  const targetPool =
+    activePart > 0 && activeParts > 1 ? slicePart(getScopeItems(scope), activePart, activeParts).items : allItems;
+  const flagged = [];
+  const doubted = [];
+  for (const item of targetPool) {
+    const rec = auditMap[item.id];
+    if (!rec) continue;
+    const entry = {
       id: item.id,
       w: item.w,
       zyPrimary: item.zyPrimary,
-      note: (auditMap[item.id]?.note || "").trim(),
-    }));
-  return flagged;
+      note: (rec.note || "").trim(),
+    };
+    if (rec.status === "flag") flagged.push(entry);
+    else if (rec.status === "doubt") doubted.push(entry);
+  }
+  return { flagged, doubted };
+}
+
+function buildGroupShareUrl(scope, part = 0, parts = 0) {
+  const base = `${window.location.origin}${window.location.pathname}`;
+  const params = new URLSearchParams();
+  params.set("scope", scope);
+  if (part > 0 && parts > 1) {
+    params.set("part", String(part));
+    params.set("parts", String(parts));
+  }
+  // 讓 LINE 群組點擊時自動喚起外部瀏覽器，避免內建瀏覽器音檔受限
+  params.set("openExternalBrowser", "1");
+  return `${base}?${params.toString()}`;
+}
+
+function buildGroupEntries(mode = groupModalMode) {
+  const entries = [];
+  if (mode === "levels6") {
+    for (let lv = 1; lv <= 6; lv++) {
+      const items = getScopeItems(String(lv));
+      entries.push({
+        title: `Level ${lv}（${SCOPE_TITLES[String(lv)].replace(/^Level \d+（|）$/g, "")}）`,
+        scope: String(lv),
+        part: 0,
+        parts: 0,
+        items,
+        url: buildGroupShareUrl(String(lv), 0, 0),
+      });
+    }
+    return entries;
+  }
+
+  const scope = mode === "all16" ? "all" : "polyphone";
+  const parts = mode === "all16" ? 16 : 8;
+  const labelPrefix = mode === "all16" ? "全庫" : "高風險破音字";
+  const pool = getScopeItems(scope);
+
+  for (let p = 1; p <= parts; p++) {
+    const info = slicePart(pool, p, parts);
+    entries.push({
+      title: `${labelPrefix} 第 ${p} / ${parts} 組`,
+      scope,
+      part: p,
+      parts,
+      items: info.items,
+      url: buildGroupShareUrl(scope, p, parts),
+    });
+  }
+  return entries;
+}
+
+function renderGroupCards() {
+  const wrap = $("#group-cards-wrap");
+  if (!wrap) return;
+  const curScope = $("#audit-scope").value;
+  const entries = buildGroupEntries(groupModalMode);
+
+  wrap.innerHTML = entries
+    .map((g, idx) => {
+      let ok = 0;
+      let doubt = 0;
+      let flag = 0;
+      for (const it of g.items) {
+        const st = auditMap[it.id]?.status;
+        if (st === "ok") ok += 1;
+        else if (st === "doubt") doubt += 1;
+        else if (st === "flag") flag += 1;
+      }
+      const donePct = g.items.length ? Math.round(((ok + doubt + flag) / g.items.length) * 100) : 0;
+      const firstW = g.items[0]?.w || "";
+      const lastW = g.items[g.items.length - 1]?.w || "";
+      const isCurrent =
+        g.scope === curScope &&
+        ((g.parts === 0 && activeParts === 0) || (g.part === activePart && g.parts === activeParts));
+
+      return `
+        <div class="group-card ${isCurrent ? "is-current" : ""}">
+          <div class="group-card-head">
+            <span>${esc(g.title)}</span>
+            <span class="mini-badge ${donePct === 100 ? "mastered" : ""}">${donePct}%</span>
+          </div>
+          <div class="group-card-meta">
+            共 ${g.items.length} 條（${esc(firstW)} ～ ${esc(lastW)}）｜✅ ${ok} · ❓ ${doubt} · 🚩 ${flag}
+          </div>
+          <div class="group-card-actions">
+            <button type="button" class="btn btn-sm btn-primary" data-copy-group="${idx}">🔗 複製連結</button>
+            <button type="button" class="btn btn-sm" data-enter-group="${idx}">▶ 進入此組</button>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  wrap.querySelectorAll("[data-copy-group]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const g = entries[Number(btn.dataset.copyGroup)];
+      if (!g) return;
+      const text = `🎧 五分典讀音校對｜${g.title}（共 ${g.items.length} 條）\n${g.url}\n聽完若有不確定的音請按 ❓ 有疑慮或 🚩 錯音，最後按「📋 複製回報清單」貼回群組即可！`;
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast(`已複製「${g.title}」連結，可直接貼 LINE！`);
+      } catch {
+        showToast(g.url);
+      }
+    });
+  });
+
+  wrap.querySelectorAll("[data-enter-group]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const g = entries[Number(btn.dataset.enterGroup)];
+      if (!g) return;
+      $("#audit-scope").value = g.scope;
+      activePart = g.part;
+      activeParts = g.parts;
+      syncUrlParams();
+      closeGroupModal();
+      applyFilter({ resetPage: true });
+      showToast(`已切換至「${g.title}」`);
+    });
+  });
+}
+
+function openGroupModal() {
+  renderGroupCards();
+  $("#group-modal")?.classList.add("open");
+}
+
+function closeGroupModal() {
+  $("#group-modal")?.classList.remove("open");
 }
 
 function bindEvents() {
@@ -607,44 +876,111 @@ function bindEvents() {
     $("#audit-theme-btn").textContent = themes[themeIdx].label;
   });
 
+  $("#btn-open-groups")?.addEventListener("click", openGroupModal);
+  $("#group-modal-close")?.addEventListener("click", closeGroupModal);
+  $("#group-modal")?.addEventListener("click", (e) => {
+    if (e.target === $("#group-modal")) closeGroupModal();
+  });
+
+  document.querySelectorAll("#group-mode-tabs .chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      groupModalMode = btn.dataset.gmode;
+      document.querySelectorAll("#group-mode-tabs .chip").forEach((b) => b.classList.toggle("active", b === btn));
+      renderGroupCards();
+    });
+  });
+
+  $("#btn-copy-all-groups")?.addEventListener("click", async () => {
+    const entries = buildGroupEntries(groupModalMode);
+    const header =
+      groupModalMode === "poly8"
+        ? "🎧 五分典讀音校對任務（高風險破音字 8 組，每組約 51 條，請認領一組幫忙聽！）"
+        : groupModalMode === "levels6"
+          ? "🎧 五分典讀音校對任務（依 L1–L6 分 6 組，請認領一組幫忙聽！）"
+          : "🎧 五分典讀音校對任務（全庫 1,664 條拆 16 組，每組約 104 條，請認領一組幫忙聽！）";
+    const lines = entries.map((g, i) => `${i + 1}. ${g.title}（${g.items.length}條）\n${g.url}`);
+    const payload = `${header}\n\n${lines.join("\n\n")}\n\n💡 每人點自己的連結只會存本機（不會互相蓋掉），聽完對怪怪的音按 ❓ 有疑慮 或 🚩 錯音，最後點「📋 複製回報清單」貼回群組即可！`;
+    try {
+      await navigator.clipboard.writeText(payload);
+      showToast(`已複製全 ${entries.length} 組 LINE 群組認領表！`);
+    } catch {
+      showToast("複製失敗，請改用單組複製按鈕");
+    }
+  });
+
+  $("#audit-reviewer")?.addEventListener("input", (e) => {
+    setReviewerName(e.target.value);
+  });
+
   let searchTimer = null;
   $("#audit-search").addEventListener("input", () => {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => applyFilter({ resetPage: true }), 120);
   });
-  $("#audit-scope").addEventListener("change", () => applyFilter({ resetPage: true }));
+  $("#audit-scope").addEventListener("change", () => {
+    activePart = 0;
+    activeParts = 0;
+    syncUrlParams();
+    applyFilter({ resetPage: true });
+  });
   $("#audit-status").addEventListener("change", () => applyFilter({ resetPage: true }));
   $("#btn-autoplay").addEventListener("click", toggleAutoplay);
 
   $("#btn-copy-flags").addEventListener("click", async () => {
-    const flagged = buildFlaggedReport();
-    if (flagged.length === 0) {
-      showToast("目前尚未標記任何 🚩 錯音條目");
+    const { flagged, doubted } = buildReportItems();
+    const total = flagged.length + doubted.length;
+    if (total === 0) {
+      showToast("目前尚未標記任何 🚩 錯音或 ❓ 有疑慮條目");
       return;
     }
-    const lines = flagged.map((x) => `${x.id} ${x.w} (${x.zyPrimary})${x.note ? ` → ${x.note}` : ""}`);
-    const payload = `待修正讀音清單（共 ${flagged.length} 條）：\n${lines.join("\n")}\n\nonly_ids: ${flagged.map((x) => x.id).join(" ")}`;
+    const reviewer = getReviewerName();
+    const scope = $("#audit-scope").value;
+    const groupTitle =
+      activePart > 0 && activeParts > 1
+        ? `${SCOPE_TITLES[scope] || scope} 第 ${activePart}/${activeParts} 組`
+        : "全庫";
+
+    const sections = [`🎧 五分典讀音回報（${groupTitle}${reviewer ? ` · 回報人：${reviewer}` : ""}）`];
+    if (flagged.length) {
+      sections.push(
+        `\n🚩 確定錯音（${flagged.length} 條）：\n` +
+          flagged.map((x) => `${x.id} ${x.w} (${x.zyPrimary})${x.note ? ` → ${x.note}` : ""}`).join("\n")
+      );
+    }
+    if (doubted.length) {
+      sections.push(
+        `\n❓ 有疑慮待複核（${doubted.length} 條）：\n` +
+          doubted.map((x) => `${x.id} ${x.w} (${x.zyPrimary})${x.note ? ` → ${x.note}` : ""}`).join("\n")
+      );
+    }
+    const allIds = [...flagged, ...doubted].map((x) => x.id).join(" ");
+    sections.push(`\nonly_ids: ${allIds}`);
+    const payload = sections.join("\n");
+
     try {
       await navigator.clipboard.writeText(payload);
-      showToast(`已複製 ${flagged.length} 條錯音清單，可直接貼回對話一鍵重錄！`);
+      showToast(`已複製回報清單（🚩 ${flagged.length} · ❓ ${doubted.length}），可直接貼回群組！`);
     } catch {
       const blob = new Blob([payload], { type: "text/plain;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `five-idioms-audio-flags-${new Date().toISOString().slice(0, 10)}.txt`;
+      a.download = `five-idioms-audio-report-${new Date().toISOString().slice(0, 10)}.txt`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      showToast("已下載錯音清單文字檔");
+      showToast("已下載回報清單文字檔");
     }
   });
 
   $("#btn-export-audit").addEventListener("click", () => {
+    const { flagged, doubted } = buildReportItems();
     const payload = {
       schema: "five-idioms-audio-audit-v1",
       exportedAt: new Date().toISOString(),
+      reviewer: getReviewerName(),
       records: auditMap,
-      flagged: buildFlaggedReport(),
+      flagged,
+      doubted,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -676,6 +1012,10 @@ function bindEvents() {
 
   // 鍵盤快速審核快捷鍵
   document.addEventListener("keydown", (e) => {
+    if ($("#group-modal")?.classList.contains("open")) {
+      if (e.key === "Escape") closeGroupModal();
+      return;
+    }
     const tag = e.target?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
     const item = store.getById(activeId);
@@ -705,6 +1045,10 @@ function bindEvents() {
       e.preventDefault();
       stopPlayback({ stopAuto: true });
       setStatus(item.id, "ok", { advanceOnOk: true });
+    } else if ((e.key === "d" || e.key === "D" || e.key === "?") && item) {
+      e.preventDefault();
+      stopPlayback({ stopAuto: true });
+      setStatus(item.id, "doubt", { focusNote: true });
     } else if ((e.key === "f" || e.key === "F") && item) {
       e.preventDefault();
       stopPlayback({ stopAuto: true });
@@ -713,7 +1057,30 @@ function bindEvents() {
   });
 }
 
+function applyUrlParams() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const scope = params.get("scope");
+    if (scope && SCOPE_TITLES[scope]) {
+      $("#audit-scope").value = scope;
+    }
+    const part = Number(params.get("part") || 0);
+    const parts = Number(params.get("parts") || 0);
+    if (Number.isInteger(part) && Number.isInteger(parts) && parts > 1 && part >= 1 && part <= parts) {
+      activePart = part;
+      activeParts = parts;
+    }
+  } catch {
+    // ignore
+  }
+}
+
 async function init() {
+  const savedName = getReviewerName();
+  if ($("#audit-reviewer") && savedName) {
+    $("#audit-reviewer").value = savedName;
+  }
+  applyUrlParams();
   bindEvents();
   try {
     allItems = await store.loadAll();

@@ -85,13 +85,13 @@ TTS_PRONUNCIATION_FIXES = {
     "正中下懷": "正仲下懷",
     "日薄西山": "日博西山",
     "臨深履薄": "臨深履博",
-    "休戚相關": "休七香關",
     "休戚與共": "休七與共",
 }
 
 # 微軟 Azure zh-TW SSML 原生支援注音符號（Bopomofo）之 <phoneme alphabet="sapi"> 精準發音微調
 SSML_PHONEME_OVERRIDES = {
     "百折不撓": '<prosody rate="-6%">百<phoneme alphabet="sapi" ph="ㄓㄜˊ">折</phoneme>不<phoneme alphabet="sapi" ph="ㄋㄠˊ">撓</phoneme></prosody>',
+    "休戚相關": '<prosody rate="-5%"><phoneme alphabet="sapi" ph="ㄒㄧㄡ ㄑㄧ ㄒㄧㄤ ㄍㄨㄢ">休戚相關</phoneme></prosody>',
 }
 
 
