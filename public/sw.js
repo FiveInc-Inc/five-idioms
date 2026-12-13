@@ -1,4 +1,4 @@
-const CACHE_NAME = "fiveidioms-v7";
+const CACHE_NAME = "fiveidioms-v8";
 const AUDIO_CACHE_NAME = "fiveidioms-audio-v1";
 const APP_SHELL = [
   "./",

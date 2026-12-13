@@ -332,6 +332,22 @@ function applyFilter({ resetPage = true } = {}) {
   renderList();
 }
 
+function scrollRowIntoClearView(row) {
+  if (!row) return;
+  const stickyEl = document.querySelector(".audit-sticky");
+  const topbarEl = document.querySelector(".topbar");
+  const safeTop =
+    Math.max(
+      stickyEl ? stickyEl.getBoundingClientRect().bottom : 0,
+      topbarEl ? topbarEl.getBoundingClientRect().bottom : 0
+    ) + 14;
+  const rect = row.getBoundingClientRect();
+  const availH = Math.max(120, window.innerHeight - safeTop);
+  const desiredTop = safeTop + Math.min(44, Math.max(8, (availH - rect.height) * 0.2));
+  const targetY = window.scrollY + rect.top - desiredTop;
+  window.scrollTo({ top: Math.max(0, targetY), behavior: "smooth" });
+}
+
 function setActiveRow(id, { scroll = false } = {}) {
   activeId = id;
   document.querySelectorAll(".audit-row.is-active").forEach((el) => el.classList.remove("is-active"));
@@ -339,7 +355,7 @@ function setActiveRow(id, { scroll = false } = {}) {
   if (row) {
     row.classList.add("is-active");
     if (scroll) {
-      row.scrollIntoView({ behavior: "smooth", block: "center" });
+      scrollRowIntoClearView(row);
     }
   }
 }
@@ -366,9 +382,11 @@ function setStatus(id, status, { focusNote = false, advanceOnOk = false } = {}) 
   }
 
   if (focusNote) {
+    const row = document.querySelector(`.audit-row[data-row-id="${id}"]`);
+    if (row) scrollRowIntoClearView(row);
     const input = document.querySelector(`.audit-note-input[data-note-id="${id}"]`);
     if (input) {
-      input.focus();
+      input.focus({ preventScroll: true });
       input.select();
     }
   } else if (advanceOnOk) {
