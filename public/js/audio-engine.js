@@ -74,6 +74,7 @@ export const TTS_PRONUNCIATION_FIXES = Object.freeze({
 
 /** 單顆修正重錄後之 MP3 版本號（僅對修正過之詞目加 ?v=N 破除舊快取，其餘維持永久快取） */
 export const AUDIO_FILE_REVISIONS = Object.freeze({
+  "L1-0024": 2,
   "L1-0031": 2,
   "L1-0129": 2,
   "L2-0098": 2,

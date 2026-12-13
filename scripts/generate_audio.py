@@ -89,6 +89,11 @@ TTS_PRONUNCIATION_FIXES = {
     "休戚與共": "休七與共",
 }
 
+# 微軟 Azure zh-TW SSML 原生支援注音符號（Bopomofo）之 <phoneme alphabet="sapi"> 精準發音微調
+SSML_PHONEME_OVERRIDES = {
+    "百折不撓": '<prosody rate="-6%">百<phoneme alphabet="sapi" ph="ㄓㄜˊ">折</phoneme>不<phoneme alphabet="sapi" ph="ㄋㄠˊ">撓</phoneme></prosody>',
+}
+
 
 def apply_pronunciation_fixes(text: str) -> str:
     out = text
@@ -98,11 +103,21 @@ def apply_pronunciation_fixes(text: str) -> str:
     return out
 
 
+def build_azure_ssml_body(text: str) -> str:
+    escaped = xml_escape(text)
+    for orig, ssml_frag in SSML_PHONEME_OVERRIDES.items():
+        orig_esc = xml_escape(orig)
+        if orig_esc in escaped:
+            escaped = escaped.replace(orig_esc, ssml_frag)
+    return escaped
+
+
 def synthesize_azure_sync(text: str, voice_name: str, region: str, key: str) -> bytes:
     endpoint = f"https://{region}.tts.speech.microsoft.com/cognitiveservices/v1"
+    body = build_azure_ssml_body(text)
     ssml = (
-        f"<speak version='1.0' xml:lang='zh-TW'>"
-        f"<voice xml:lang='zh-TW' name='{voice_name}'>{xml_escape(text)}</voice>"
+        f"<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='zh-TW'>"
+        f"<voice xml:lang='zh-TW' name='{voice_name}'>{body}</voice>"
         f"</speak>"
     ).encode("utf-8")
     req = urllib.request.Request(
